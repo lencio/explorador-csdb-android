@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tema mínimo: sin barra de título (la pone la página) y fondo del
+     azul de cabecera de la app mientras carga la WebView. -->
+<resources>
+    <style name="TemaExplorador" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#23235F</item>
+        <item name="android:statusBarColor">#23235F</item>
+        <item name="android:navigationBarColor">#17173D</item>
+    </style>
+</resources>

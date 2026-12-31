@@ -1,0 +1,10 @@
+# Nunca versionar: APK, núcleo libretro/VICE, ROMs, clave de firma
+*.apk
+*.apk.idsig
+nativo/*.so
+nativo/*.zip
+nativo/v7a/
+explorador-release.jks
+clave-firma.txt
+build/
+capturas/

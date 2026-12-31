@@ -1,0 +1,117 @@
+# Explorador CSDb para Android
+
+App Android para navegar las demos de Commodore 64 de
+[csdb.dk](https://csdb.dk) por mes desde 1982, ver su ficha con
+captura y créditos, descargarlas y lanzarlas en un emulador C64
+embebido sin salir de la app. Modo claro/oscuro/sistema, teclado
+C64 en pantalla, pantalla completa apaisada, demos multidisco con
+selector de discos y LED verde de actividad de la 1541.
+
+**LencioAsimov**, con la ayuda de **Muse** (asistente personal de
+Meta). Versión del fuente: **0.45**.
+
+La versión de escritorio (Windows/macOS/Linux, lanza en VICE o en
+MiSTer) está en
+[lencio/explorador-csdb](https://github.com/lencio/explorador-csdb).
+
+## Cómo funciona
+
+App nativa mínima en Java, sin Gradle ni frameworks. Una WebView
+carga la página del explorador desde los assets y un puente nativo
+hace las peticiones a csdb.dk (solo ese dominio, por HTTPS, con
+≥3 s entre peticiones y User-Agent propio), así no hay problema de
+CORS ni hace falta mini-servidor. El mes/año, tipo y búsqueda se
+conservan entre sesiones.
+
+El emulador es el núcleo `vice_x64` de libretro/VICE compilado
+nativo (arm64-v8a y armeabi-v7a) con un frontend JNI propio
+(`nativo/frontend.c`, comentado en español): vídeo RGB565 a
+SurfaceView escalada por SurfaceFlinger, audio AudioTrack a
+44100 Hz con ReSID, reloj de presentación PAL a 50,125 Hz con
+corrección de deriva, warp de carga (una demo multidisco con
+1541 real suena en unos 4 segundos en un móvil modesto), cambio
+de disco en caliente y LED de actividad de disco siguiendo la
+interfaz LED de libretro. El botón principal lanza en disco
+completo con 1541 real si la demo trae disco(s), generando la
+lista `.m3u` sola; la vía rápida solo queda para demos sin disco.
+También se puede abrir una demo local del móvil
+(`.prg/.d64/.crt/.tap` y `.zip/.gz/.tar.gz/.tgz`).
+
+Permisos: **solo INTERNET**. Sin cuentas, sin rastreo, sin
+anuncios. Android 8.0 (API 26) o superior.
+
+## Compilar
+
+El núcleo de libretro/VICE **no está en este repo** (ver
+«Licencias»): primero se descarga de su origen oficial.
+
+```bash
+./descargar-nucleo.sh   # vice_x64 arm64 + armeabi-v7a del buildbot de libretro
+export JAVA_HOME=/ruta/al/jdk-17-o-superior
+export ANDROID_HOME=/ruta/al/sdk-de-android
+export ANDROID_NDK_HOME=/ruta/al/ndk
+./build.sh
+```
+
+Sin Gradle: aapt2 + javac + d8 + clang del NDK + zipalign +
+apksigner. Necesita build-tools 35.0.1 y plataforma android-35.
+La primera compilación crea una clave de firma propia
+(`explorador-release.jks` + `clave-firma.txt`, permisos 600):
+**hay que conservarla** fuera de cualquier repo, porque las
+actualizaciones deben firmarse con la misma clave o Android no
+las instalará encima.
+
+## Instalar
+
+Copia el `explorador-csdb.apk` resultante al móvil y ábrelo.
+Android pedirá permitir la instalación desde esa fuente la
+primera vez; es normal en apps fuera de Play Store.
+
+## Licencias y por qué no hay APK publicado
+
+El código de esta app es de LencioAsimov, con la ayuda de Muse.
+El emulador es [VICE](https://vice-emu.sourceforge.io/) en su
+versión de núcleo de [libretro](https://www.libretro.com/)
+(`vice_x64`, GPLv2), obra de sus autores originales, a quienes
+corresponde el crédito del emulador. Ese núcleo incluye las ROMs
+del C64 (KERNAL/BASIC/CHARGEN), propiedad de Commodore y no
+libres.
+
+Por eso aquí se publica **solo el fuente**: redistribuir el APK
+sería redistribuir binarios GPL sin su fuente y las ROMs de
+Commodore. Cada cual descarga el núcleo de su origen oficial con
+`descargar-nucleo.sh` y compila su APK para uso personal
+(sideload), igual que VICE de escritorio distribuye sus ROMs
+desde hace décadas.
+
+El icono usa el logo de CSDb, de csdb.dk.
+
+## Limitaciones honestas
+
+- Probado en un móvil modesto con Android 11 (32 bits): carga
+  multidisco en unos 4 s, 50 fps sostenidos sin intervalos de
+  frame largos, audio sin huecos en régimen, teclado verificado
+  tecleando en BASIC. En otros aparatos no está probado.
+- `.rar/.7z/.bz2/.xz` no se descomprimen.
+- La búsqueda es dentro del mes cargado.
+- iOS no cubierto.
+
+## Estructura
+
+- `src/es/lencioasimov/exploradorcsdb/` — `MainActivity.java`
+  (catálogo, puente a csdb.dk, estado persistente) y
+  `EmuActivity.java` (pantalla del emulador, teclado, discos,
+  LED, pantalla completa).
+- `assets/index.html` — la página del explorador.
+- `nativo/frontend.c` — frontend JNI del núcleo libretro.
+- `descargar-nucleo.sh` — descarga el núcleo de su origen oficial.
+- `build.sh` — compila y firma el APK.
+- `AndroidManifest.xml`, `res/` — manifiesto, tema e icono.
+
+## Créditos
+
+- **LencioAsimov** — la app.
+- **Muse** (asistente personal de Meta) — ayuda en el desarrollo.
+- Autores de **VICE** y del núcleo `vice_x64` de **libretro** —
+  el emulador.
+- **csdb.dk** y su comunidad — el catálogo de demos.

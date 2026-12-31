@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Explorador CSDb para Android — LencioAsimov, con la ayuda de Muse.
+     Solo permiso de INTERNET (catálogo, fichas y descargas de csdb.dk;
+     el emulador va en el APK y no necesita red). Sin cuentas ni rastreo. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="es.lencioasimov.exploradorcsdb">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:label="Explorador CSDb"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/TemaExplorador"
+        android:allowBackup="false"
+        android:largeHeap="true"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/seguridad_red">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+            <activity
+            android:name=".EmuActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+    </application>
+</manifest>

@@ -1,0 +1,970 @@
+// Pantalla del emulador nativo (0.37) — LencioAsimov, con Muse.
+//
+// Sustituye a EmulatorJS/WASM: el núcleo vice_x64 de libretro corre
+// nativo arm64 (ver nativo/frontend.c) porque con 1541 real el WASM
+// saturaba la CPU del móvil de pruebas (carga multidisco ~2,5 min, caídas a
+// ~42 fps, petardeo; medido 2026-12-31). Esta actividad pinta el
+// frame en una SurfaceView, reproduce el audio con AudioTrack (su
+// escritura bloqueante marca el ritmo), ofrece teclado C64 y mando
+// ocultos por defecto, botones de disco para multidisco y pantalla
+// completa apaisada inmersiva. Durante la carga en disco completo
+// corre en warp (sin freno ni audio) hasta que la demo suena.
+package es.lencioasimov.exploradorcsdb;
+
+import android.app.Activity;
+import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.io.File;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+
+public class EmuActivity extends Activity {
+    private static final String TAG = "ExploradorNativo";
+    static { System.loadLibrary("frontend"); }
+
+    // Puente JNI con nativo/frontend.c.
+    private native boolean nativoIniciar(String rutaNucleo, String rutaDemo,
+            String dirSistema, String dirGuardado, String opciones,
+            ByteBuffer bufferVideo, int anchoBuf, int altoBuf,
+            ByteBuffer bufferAudio);
+    private native void nativoFrame();
+    private native void nativoWarp(boolean activo);
+    private native long nativoFrames();
+    private native double nativoRms();
+    private native long nativoAudioFrames();
+    private native double nativoBrillo();
+    private native long nativoHashFrame();
+    private native long nativoTamanoFrame();
+    private native void nativoTecla(int codigoRetro, boolean pulsada);
+    private native void nativoMando(int mascara);
+    private native int nativoNumDiscos();
+    private native int nativoDiscoActual();
+    private native boolean nativoCambiarDisco(int indice);
+    private native byte[] nativoGuardarEstado();
+    private native boolean nativoCargarEstado(byte[] estado);
+    private native void nativoCerrar();
+    private native long nativoLed();
+
+    private static final int ANCHO_BUF = 384, ALTO_BUF = 272;
+    private ByteBuffer bufferVideo;
+    private ByteBuffer bufferAudio;
+    private java.nio.ShortBuffer vistaAudio;
+    private Bitmap bitmap;
+    private Bitmap bitmapPintar;
+    private final Object cerrojoNucleo = new Object();
+    private final Object cerrojoVideo = new Object();
+    private boolean framePendiente = false;
+    private Thread hiloPintor;
+    private SurfaceView superficie;
+    private AudioTrack audio;
+    private volatile boolean corriendo = false;
+    private volatile boolean enWarp = false;
+    private Thread hiloEmu;
+    private TextView diag;
+    private LinearLayout filaDiscos;
+    private android.widget.TextView ledDisco;
+    private volatile boolean ledEncendido = false;
+    private LinearLayout teclado;
+    private LinearLayout mandoVista;
+    private boolean completa = false;
+    private final List<Button> botonesDisco = new ArrayList<>();
+    private String[] nombresDiscos = new String[0];
+    private boolean discoCompleto = false;
+    private long inicioMs = 0, warpFinMs = 0, framesWarpFin = 0;
+
+    // Estadísticas de pacing/audio para diagnóstico (solo log):
+    // el usuario ve un stutter cada ~5 s y el sonido «regular» pese a
+    // 0 underruns; hace falta medir intervalos reales, no medias.
+    private volatile long estN = 0, estSumaUs = 0, estMaxUs = 0;
+    private volatile long estMas24 = 0, estMas30 = 0, estMas40 = 0;
+    private volatile long estPintarMaxUs = 0, estFrameMaxUs = 0;
+    private volatile long estFrameSumaUs = 0, estPintarSumaUs = 0;
+    private volatile long estAudioMaxUs = 0, estAudioN = 0;
+    private volatile long estAudioMuestras = 0, estPico = 0;
+    private volatile long estClip = 0, estEscritos = 0;
+    private volatile long estVsyncN = 0, estVsyncMaxUs = 0;
+    private volatile long estVsyncMas20 = 0;
+    private final StringBuilder estTirones = new StringBuilder();
+
+    // Llamado desde C (hilo del emulador) con el buffer directo ya
+    // relleno: sin asignar un short[] por frame (GC periódico).
+    // El ritmo NO lo marca esta escritura: lo marca el reloj del
+    // bucle (ver arrancarEmulador); aquí solo se entrega el audio.
+    public void escribirAudio(int framesAudio) {
+        long t0 = System.nanoTime();
+        // Pico y recorte: calidad de audio medida, no solo huecos.
+        vistaAudio.position(0);
+        vistaAudio.limit(framesAudio * 2);
+        while (vistaAudio.hasRemaining()) {
+            int m = vistaAudio.get();
+            int a = m < 0 ? -m : m;
+            if (a > estPico) estPico = a;
+            if (a >= 32767) estClip++;
+        }
+        estAudioMuestras += framesAudio;
+        estAudioN++;
+        if (audio != null) {
+            bufferAudio.position(0);
+            bufferAudio.limit(framesAudio * 4);
+            int escritos = audio.write(bufferAudio, framesAudio * 4,
+                    AudioTrack.WRITE_BLOCKING);
+            if (escritos > 0) estEscritos += escritos / 4;
+        }
+        long us = (System.nanoTime() - t0) / 1000;
+        if (us > estAudioMaxUs) estAudioMaxUs = us;
+    }
+
+    // Objetivo de nivel de audio: ~186 ms. Con ~100 ms, al entrar
+    // en pantalla completa el nivel cayó a ~400 frames y hubo 111
+    // underruns en 20 s (medido en el móvil de pruebas, 0.39); con más colchón
+    // la transición no vacía el buffer.
+    private static final int NIVEL_AUDIO = 8192;
+
+    // Ceba el buffer de audio con silencio hasta el objetivo:
+    // sin ceba, el primer tirón de CPU dejaría el buffer a cero.
+    // Solo rellena lo que falta (en cambios de disco ya hay nivel).
+    private void cebarAudio() {
+        if (audio == null) return;
+        long cabeza = audio.getPlaybackHeadPosition() & 0xffffffffL;
+        long nivel = estEscritos - cabeza;
+        int framesSilencio = (int) Math.max(0,
+                Math.min(NIVEL_AUDIO, NIVEL_AUDIO - nivel));
+        if (framesSilencio == 0) return;
+        bufferAudio.position(0);
+        bufferAudio.limit(framesSilencio * 4);
+        for (int i = 0; i < framesSilencio * 4; i++)
+            bufferAudio.put(i, (byte) 0);
+        int escritos = audio.write(bufferAudio, framesSilencio * 4,
+                AudioTrack.WRITE_BLOCKING);
+        if (escritos > 0) estEscritos += escritos / 4;
+    }
+
+    @Override
+    protected void onCreate(Bundle estado) {
+        super.onCreate(estado);
+        // Prueba automatizada por ADB (0.39): ver MainActivity.
+        if (getIntent().getBooleanExtra("pruebaSobreBloqueo", false)
+                && Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        discoCompleto = getIntent().getBooleanExtra("discoCompleto", false);
+        nombresDiscos = getIntent().getStringArrayExtra("discos");
+        if (nombresDiscos == null) nombresDiscos = new String[0];
+        String titulo = getIntent().getStringExtra("titulo");
+
+        FrameLayout raiz = new FrameLayout(this);
+        raiz.setBackgroundColor(Color.BLACK);
+        superficie = new SurfaceView(this);
+        superficie.getHolder().setFixedSize(384, 272);
+        // RGB565 de punta a punta: es el formato que entrega el
+        // núcleo, así no hay conversión por frame robando CPU al
+        // ReSID (medido: parte pesada a ~48 fps con conversión).
+        superficie.getHolder().setFormat(
+                android.graphics.PixelFormat.RGB_565);
+        // Caja 4:3 centrada: la superficie 384x272 se escala a
+        // esta caja por SurfaceFlinger sin deformar.
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int anchoCaja = Math.min(dm.widthPixels, dm.heightPixels * 4 / 3);
+        FrameLayout.LayoutParams lpSup = new FrameLayout.LayoutParams(
+                anchoCaja, anchoCaja * 3 / 4);
+        lpSup.gravity = Gravity.CENTER;
+        raiz.addView(superficie, lpSup);
+
+        // Barra superior: cerrar, teclado, mando, pantalla completa.
+        LinearLayout barra = new LinearLayout(this);
+        barra.setOrientation(LinearLayout.HORIZONTAL);
+        barra.setGravity(Gravity.END);
+        barra.addView(botonBarra("⌨", v -> alternar(teclado)));
+        barra.addView(botonBarra("🕹", v -> alternar(mandoVista)));
+        barra.addView(botonBarra("⛶", v -> alternarCompleta()));
+        barra.addView(botonBarra("✕", v -> finish()));
+        FrameLayout.LayoutParams lpBarra = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        raiz.addView(barra, lpBarra);
+
+        // Diagnóstico temporal (fps/huecos) hasta verificar todo.
+        diag = new TextView(this);
+        diag.setTextColor(Color.YELLOW);
+        diag.setTextSize(11);
+        diag.setVisibility(View.GONE);
+        diag.setText("Cargando " + (titulo == null ? "" : titulo) + "…");
+        FrameLayout.LayoutParams lpDiag = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        lpDiag.topMargin = 90;
+        raiz.addView(diag, lpDiag);
+
+        // Zona inferior apilada (0.42): botones de disco ENCIMA
+        // del teclado/mando. Antes cada vista iba anclada abajo
+        // por separado y el teclado tapaba el selector de discos
+        // (el usuario, 2026-12-31: «no aparece el selector de discos»).
+        LinearLayout inferior = new LinearLayout(this);
+        inferior.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout.LayoutParams lpInf = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        lpInf.gravity = Gravity.BOTTOM;
+        raiz.addView(inferior, lpInf);
+
+        // Botones de disco (multidisco), actual en verde.
+        filaDiscos = new LinearLayout(this);
+        filaDiscos.setOrientation(LinearLayout.HORIZONTAL);
+        filaDiscos.setGravity(Gravity.CENTER);
+        inferior.addView(filaDiscos);
+        pintarBotonesDisco();
+
+        teclado = crearTeclado();
+        teclado.setVisibility(View.GONE);
+        inferior.addView(teclado);
+
+        mandoVista = crearMando();
+        mandoVista.setVisibility(View.GONE);
+        inferior.addView(mandoVista);
+
+        setContentView(raiz);
+
+        bufferVideo = ByteBuffer.allocateDirect(ANCHO_BUF * ALTO_BUF * 2);
+        bufferVideo.order(ByteOrder.nativeOrder());
+        bufferAudio = ByteBuffer.allocateDirect(65536);
+        bufferAudio.order(ByteOrder.nativeOrder());
+        vistaAudio = bufferAudio.asShortBuffer();
+        bitmap = Bitmap.createBitmap(ANCHO_BUF, ALTO_BUF,
+                Bitmap.Config.RGB_565);
+        bitmapPintar = Bitmap.createBitmap(ANCHO_BUF, ALTO_BUF,
+                Bitmap.Config.RGB_565);
+        corriendo = true;
+        arrancarPintor();
+
+        crearAudio();
+        arrancarLed();
+        arrancarEmulador();
+        // Vsyncs reales de pantalla (Choreographer en hilo UI).
+        android.view.Choreographer.getInstance().postFrameCallback(
+                new android.view.Choreographer.FrameCallback() {
+                    private long previo = 0;
+                    @Override public void doFrame(long tNs) {
+                        if (previo > 0 && !enWarp) {
+                            long us = (tNs - previo) / 1000;
+                            estVsyncN++;
+                            if (us > estVsyncMaxUs) estVsyncMaxUs = us;
+                            if (us > 20000) estVsyncMas20++;
+                        }
+                        previo = tNs;
+                        if (corriendo)
+                            android.view.Choreographer.getInstance()
+                                    .postFrameCallback(this);
+                    }
+                });
+        // Diagnóstico cada 5 s: fps, huecos y pacing real.
+        new Thread(() -> {
+            long f0 = 0, t0 = System.currentTimeMillis();
+            while (corriendo) {
+                try { Thread.sleep(5000); } catch (Exception e) { return; }
+                long f = nativoFrames(), t = System.currentTimeMillis();
+                double fps = (f - f0) * 1000.0 / Math.max(1, t - t0);
+                f0 = f; t0 = t;
+                int huecos = audio != null && Build.VERSION.SDK_INT >= 24
+                        ? audio.getUnderrunCount() : -1;
+                long cabeza = audio != null
+                        ? audio.getPlaybackHeadPosition() & 0xffffffffL : 0;
+                String texto = "Diagnóstico temporal: frames=" + f
+                        + " fpsEmu=" + String.format("%.2f", fps)
+                        + " huecosAudio=" + huecos
+                        + " disco=" + (nativoDiscoActual() + 1) + "/"
+                        + Math.max(1, nativoNumDiscos())
+                        + (warpFinMs > 0 ? " cargaMs=" + (warpFinMs - inicioMs)
+                                + " framesCarga=" + framesWarpFin : "");
+                long led = nativoLed();
+                Log.i(TAG, texto + " ledBits=" + (led & 0xFF)
+                        + " ledTrans=" + ((led >> 8) & 0xFFFFFF)
+                        + " ledFramesDesde=" + (led >> 32)
+                        + " enWarp=" + enWarp);
+
+                synchronized (estTirones) {
+                    Log.i(TAG, "PACING n=" + estN
+                            + " mediaMs=" + (estN > 0
+                                    ? String.format("%.2f",
+                                            estSumaUs / 1000.0 / estN) : "-")
+                            + " maxMs=" + String.format("%.1f",
+                                    estMaxUs / 1000.0)
+                            + " mas24=" + estMas24 + " mas30=" + estMas30
+                            + " mas40=" + estMas40
+                            + " pintarMaxMs=" + String.format("%.1f",
+                                    estPintarMaxUs / 1000.0)
+                            + " frameMaxMs=" + String.format("%.1f",
+                                    estFrameMaxUs / 1000.0)
+                            + " frameMediaMs=" + (estN > 0
+                                    ? String.format("%.1f",
+                                            estFrameSumaUs / 1000.0 / estN)
+                                    : "-")
+                            + " pintarMediaMs=" + (estN > 0
+                                    ? String.format("%.1f",
+                                            estPintarSumaUs / 1000.0 / estN)
+                                    : "-")
+                            + " audioWriteMaxMs=" + String.format("%.1f",
+                                    estAudioMaxUs / 1000.0)
+                            + " vsyncN=" + estVsyncN
+                            + " vsyncMaxMs=" + String.format("%.1f",
+                                    estVsyncMaxUs / 1000.0)
+                            + " vsyncMas20=" + estVsyncMas20
+                            + " tirones=[" + estTirones + "]");
+                    Log.i(TAG, "AUDIO lotes=" + estAudioN
+                            + " muestrasPorLote=" + (estAudioN > 0
+                                    ? estAudioMuestras / estAudioN : 0)
+                            + " pico=" + estPico + " clip=" + estClip
+                            + " escritos=" + estEscritos
+                            + " cabeza=" + cabeza
+                            + " enBuffer=" + (estEscritos - cabeza));
+                    estN = 0; estSumaUs = 0; estMaxUs = 0;
+                    estMas24 = 0; estMas30 = 0; estMas40 = 0;
+                    estPintarMaxUs = 0; estFrameMaxUs = 0;
+                    estFrameSumaUs = 0; estPintarSumaUs = 0;
+                    estAudioMaxUs = 0; estAudioN = 0;
+                    estAudioMuestras = 0; estPico = 0; estClip = 0;
+                    estVsyncN = 0; estVsyncMaxUs = 0; estVsyncMas20 = 0;
+                    estTirones.setLength(0);
+                }
+            }
+        }).start();
+    }
+
+    // Sondeo rápido del LED de disco (cada 40 ms): sigue el LED
+    // real de la unidad (led 1 del núcleo) con retención de
+    // 6 frames para que el parpadeo se vea sin quedarse fijo
+    // (el usuario: «parpadee según actividad, no siempre encendida»).
+    private void arrancarLed() {
+        new Thread(() -> {
+            while (corriendo) {
+                try { Thread.sleep(40); } catch (Exception e) { return; }
+                long led = nativoLed();
+                boolean enc = (led & 0x02) != 0
+                        || ((led >> 32) >= 0 && (led >> 32) < 6);
+                if (enc != ledEncendido) {
+                    ledEncendido = enc;
+                    runOnUiThread(() -> {
+                        if (ledDisco != null) ledDisco.setTextColor(
+                                ledEncendido ? 0xFF00E676 : 0xFF1B3A1B);
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private Button botonBarra(String texto, View.OnClickListener accion) {
+        Button b = new Button(this);
+        b.setText(texto);
+        b.setTextSize(16);
+        b.setAlpha(0.85f);
+        b.setOnClickListener(accion);
+        return b;
+    }
+    private void alternar(View v) {
+        v.setVisibility(v.getVisibility() == View.VISIBLE
+                ? View.GONE : View.VISIBLE);
+    }
+
+    private void pintarBotonesDisco() {
+        filaDiscos.removeAllViews();
+        botonesDisco.clear();
+        if (!discoCompleto || nombresDiscos.length < 1) return;
+        // LED verde de actividad de disco (0.45), a la izquierda
+        // de Disco 1: lo enciende la señal LED real del núcleo
+        // VICE (unidad 1541 leyendo), no un parpadeo decorativo.
+        ledDisco = new android.widget.TextView(this);
+        ledDisco.setText("●");
+        ledDisco.setTextSize(22);
+        ledDisco.setTextColor(0xFF1B3A1B);
+        ledDisco.setPadding(10, 0, 2, 0);
+        ledDisco.setContentDescription("Actividad de disco");
+        filaDiscos.addView(ledDisco);
+        // Orden numérico en pantalla aunque el arranque rote los
+        // discos (antes se veía Disco 2, Disco 3, Disco 1).
+        java.util.List<Integer> orden = new java.util.ArrayList<>();
+        for (int i = 0; i < nombresDiscos.length; i++) orden.add(i);
+        orden.sort((a, b) -> {
+            int na = numeroDisco(nombresDiscos[a]);
+            int nb = numeroDisco(nombresDiscos[b]);
+            return Integer.compare(na, nb);
+        });
+        for (int oi = 0; oi < orden.size(); oi++) {
+            final int i = orden.get(oi);
+            final int indice = i;
+            Button b = new Button(this);
+            b.setText("💾 " + nombresDiscos[i].split(" · ")[0]);
+            b.setTextSize(12);
+            b.setOnClickListener(v -> {
+                // Cambio en caliente y warp breve para la carga de
+                // la siguiente parte sin petardeo ni espera.
+                new Thread(() -> {
+                    // Serializado con retro_run: cambiar el disco
+                    // mientras el bucle principal ejecutaba el
+                    // núcleo crasheó en el móvil de pruebas (SIGSEGV en
+                    // libvice al pulsar DISCO 3, 0.39).
+                    enWarp = true;
+                    synchronized (cerrojoNucleo) {
+                        nativoCambiarDisco(indice);
+                    }
+                    warpHastaMusica(20000);
+                    runOnUiThread(this::marcarDiscoActivo);
+                }).start();
+            });
+            b.setTag(indice);
+            botonesDisco.add(b);
+            filaDiscos.addView(b);
+        }
+        marcarDiscoActivo();
+    }
+    private int numeroDisco(String nombre) {
+        // «Disco 2 · fichero.d64» -> 2
+        try {
+            return Integer.parseInt(
+                    nombre.replaceAll("^[^0-9]*([0-9]+).*", "$1"));
+        } catch (Exception e) { return 99; }
+    }
+    private void marcarDiscoActivo() {
+        int actual = nativoDiscoActual();
+        for (int i = 0; i < botonesDisco.size(); i++)
+            botonesDisco.get(i).setTextColor(
+                    (Integer) botonesDisco.get(i).getTag() == actual
+                            ? Color.GREEN : Color.WHITE);
+    }
+
+    private void crearAudio() {
+        int tasa = 44100;
+        int min = AudioTrack.getMinBufferSize(tasa,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT);
+        // ~400 ms de buffer total; el nivel de trabajo lo fija
+        // la ceba (NIVEL_AUDIO) y el control de ritmo.
+        int tamano = Math.max(min, tasa * 4 * 40 / 100);
+        audio = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setSampleRate(tasa)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                        .build())
+                .setBufferSizeInBytes(tamano)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build();
+        audio.play();
+        // Tasa nativa de salida y tamaño real del buffer: si el
+        // núcleo genera a otra tasa, Android remuestrea y se nota.
+        android.media.AudioManager am = (android.media.AudioManager)
+                getSystemService(AUDIO_SERVICE);
+        Log.i(TAG, "AudioTrack tasa=" + tasa + " minBuffer=" + min
+                + " buffer=" + tamano
+                + " tasaNativa=" + (am != null ? am.getProperty(
+                        android.media.AudioManager
+                                .PROPERTY_OUTPUT_SAMPLE_RATE) : "?")
+                + " bufferFrames=" + audio.getBufferSizeInFrames()
+                + " framesPorBuffer=" + (am != null ? am.getProperty(
+                        android.media.AudioManager
+                                .PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
+                        : "?"));
+    }
+
+    private String opcionesNucleo() {
+        // Mismas decisiones que la vía WASM: 1541 real solo en disco
+        // completo, FastSID en disco (ReSID vía rápida), 44100 Hz
+        // (tasa nativa del móvil de pruebas), teclado físico directo al núcleo.
+        StringBuilder sb = new StringBuilder();
+        sb.append("vice_drive_true_emulation=")
+          .append(discoCompleto ? "enabled" : "disabled").append('\n');
+        sb.append("vice_autoloadwarp=")
+          .append("enabled").append('\n');
+        sb.append("vice_autostart=enabled\n");
+        sb.append("vice_warp_boost=enabled\n");
+        sb.append("vice_sid_engine=ReSID\n");
+        sb.append("vice_resid_sampling=resampling\n");
+        sb.append("vice_sound_sample_rate=44100\n");
+        sb.append("vice_drive_sound_emulation=disabled\n");
+        sb.append("vice_physical_keyboard_pass_through=enabled\n");
+        sb.append("vice_borders=full\n");
+        // Sin fichero de paleta externa: con ella activa y sin
+        // fichero en el directorio de sistema, todo salía negro
+        // (medido en el móvil de pruebas). Paleta interna calculada.
+        sb.append("vice_external_palette=disabled\n");
+        return sb.toString();
+    }
+
+    private void arrancarEmulador() {
+        String rutaDemo = getIntent().getStringExtra("ruta");
+        String rutaNucleo = new File(getApplicationInfo().nativeLibraryDir,
+                "libvice_x64_libretro_android.so").getAbsolutePath();
+        File dirSistema = new File(getFilesDir(), "sistema");
+        File dirGuardado = new File(getFilesDir(), "guardado");
+        dirSistema.mkdirs(); dirGuardado.mkdirs();
+        corriendo = true;
+        inicioMs = System.currentTimeMillis();
+        hiloEmu = new Thread(() -> {
+            boolean ok = nativoIniciar(rutaNucleo, rutaDemo,
+                    dirSistema.getAbsolutePath(),
+                    dirGuardado.getAbsolutePath(), opcionesNucleo(),
+                    bufferVideo, ANCHO_BUF, ALTO_BUF, bufferAudio);
+            Log.i(TAG, "nativoIniciar=" + ok + " demo=" + rutaDemo);
+            if (!ok) {
+                runOnUiThread(() -> diag.setText(
+                        "No se pudo arrancar el núcleo nativo"));
+                return;
+            }
+            runOnUiThread(this::marcarDiscoActivo);
+            android.os.Process.setThreadPriority(
+                    android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+            if (discoCompleto) warpHastaMusica(30000);
+            else {
+                warpFinMs = System.currentTimeMillis();
+                cebarAudio();
+            }
+            // Bucle principal: el audio bloqueante marca el ritmo;
+            // pintar tras cada frame.
+            long previoNs = 0;
+            final long periodoBaseNs = 19950124L; // 50,125 Hz PAL
+            long siguienteNs = 0;
+            double nivelSuave = NIVEL_AUDIO;
+            while (corriendo) {
+                // Durante el warp de cambio de disco corre otro
+                // hilo: retro_run no es reentrante (crasheó en el
+                // móvil de pruebas al cambiar de disco sin pausar este bucle).
+                if (enWarp) {
+                    try { Thread.sleep(20); } catch (Exception ex) {}
+                    previoNs = 0;
+                    siguienteNs = 0;
+                    continue;
+                }
+                if (siguienteNs == 0)
+                    siguienteNs = System.nanoTime();
+                // Control de deriva: si el buffer de audio crece,
+                // el reloj del aparato va más lento que el nuestro
+                // y alargamos el periodo un pelo (máx ±0,8 %);
+                // si se vacía, lo acortamos para recuperar nivel.
+                if (audio != null) {
+                    long cabeza = audio.getPlaybackHeadPosition()
+                            & 0xffffffffL;
+                    long nivel = estEscritos - cabeza;
+                    nivelSuave = nivelSuave * 0.95 + nivel * 0.05;
+                    double error = (nivelSuave - NIVEL_AUDIO)
+                            / (double) NIVEL_AUDIO;
+                    if (error > 1) error = 1;
+                    if (error < -1) error = -1;
+                    siguienteNs += (long) (periodoBaseNs
+                            * (1.0 + 0.008 * error));
+                } else {
+                    siguienteNs += periodoBaseNs;
+                }
+                long esperaNs = siguienteNs - System.nanoTime();
+                if (esperaNs > 600000) {
+                    java.util.concurrent.locks.LockSupport
+                            .parkNanos(esperaNs - 400000);
+                }
+                while (System.nanoTime() < siguienteNs) {
+                    // Giro corto final: parkNanos se pasa de largo
+                    // y ese exceso sería jitter visible.
+                    Thread.yield();
+                }
+                if (System.nanoTime() - siguienteNs
+                        > periodoBaseNs * 2) {
+                    // Tirón gordo (giro, carga): resincronizar sin
+                    // ráfaga de recuperación, que es el stutter.
+                    siguienteNs = System.nanoTime();
+                }
+                long t0 = System.nanoTime();
+                synchronized (cerrojoNucleo) {
+                    nativoFrame();
+                }
+                long t1 = System.nanoTime();
+                pintar();
+                long t2 = System.nanoTime();
+                // Pacing: intervalo entre presentaciones y coste
+                // de cada fase, para cazar el tirón de ~5 s.
+                if (previoNs > 0) {
+                    long intervaloUs = (t2 - previoNs) / 1000;
+                    long frameUs = (t1 - t0) / 1000;
+                    long pintarUs = (t2 - t1) / 1000;
+                    estN++; estSumaUs += intervaloUs;
+                    if (intervaloUs > estMaxUs) estMaxUs = intervaloUs;
+                    if (intervaloUs > 24000) estMas24++;
+                    if (intervaloUs > 30000) estMas30++;
+                    if (intervaloUs > 40000) estMas40++;
+                    if (pintarUs > estPintarMaxUs)
+                        estPintarMaxUs = pintarUs;
+                    if (frameUs > estFrameMaxUs)
+                        estFrameMaxUs = frameUs;
+                    estFrameSumaUs += frameUs;
+                    estPintarSumaUs += pintarUs;
+                    if (intervaloUs > 26000) {
+                        synchronized (estTirones) {
+                            if (estTirones.length() < 400)
+                                estTirones.append(String.format(
+                                        "%.1f(f%.1f/p%.1f) ",
+                                        intervaloUs / 1000.0,
+                                        frameUs / 1000.0,
+                                        pintarUs / 1000.0));
+                        }
+                    }
+                }
+                previoNs = t2;
+            }
+        });
+        hiloEmu.start();
+    }
+
+    // Warp de carga: frames sin freno ni audio hasta que la demo
+    // suena de forma sostenida (música = parte cargada) o tope.
+    // Se pinta de vez en cuando para ver el progreso.
+    private void warpHastaMusica(long maxFrames) {
+        enWarp = true;
+        // Audio en pausa durante el warp: si no, el AudioTrack
+        // suena en vacío y acumula underruns (276 medidos) aunque
+        // en régimen no haya ni uno.
+        if (audio != null) audio.pause();
+        nativoWarp(true);
+        long f0 = nativoFrames();
+        int sonando = 0, estable = 0;
+        long hashPrevio = 0;
+        long t0 = System.currentTimeMillis();
+        while (corriendo && nativoFrames() - f0 < maxFrames) {
+            synchronized (cerrojoNucleo) {
+                nativoFrame();
+            }
+            long f = nativoFrames();
+            if (f % 25 == 0) {
+                pintar();
+                // Salir del warp al sonar la música: el brillo no
+                // vale, la pantalla BASIC de carga ya es brillante
+                // y salía a los 500 frames (medido en el móvil de pruebas).
+                if (nativoRms() > 0.02 && f - f0 > 400) {
+                    if (++sonando >= 4) break;
+                } else sonando = 0;
+                // Imagen estable y silenciosa = prompt de cambio
+                // de disco o espera de tecla: salir del warp.
+                long hash = nativoHashFrame();
+                if (hash == hashPrevio && f - f0 > 1000
+                        && nativoBrillo() > 0.0005) {
+                    if (++estable >= 40) break;
+                } else estable = 0;
+                hashPrevio = hash;
+                if (f % 500 == 0)
+                    Log.i(TAG, "warp frames=" + f + " rms="
+                            + String.format("%.3f", nativoRms())
+                            + " brillo=" + String.format("%.3f", nativoBrillo())
+                            + " ms=" + (System.currentTimeMillis() - t0));
+            }
+        }
+        nativoWarp(false);
+        cebarAudio();
+        if (audio != null) audio.play();
+        enWarp = false;
+        if (warpFinMs == 0) {
+            warpFinMs = System.currentTimeMillis();
+            framesWarpFin = nativoFrames();
+        }
+        Log.i(TAG, "warp fin frames=" + nativoFrames()
+                + " ms=" + (System.currentTimeMillis() - t0)
+                + " rms=" + String.format("%.3f", nativoRms()));
+        pintar();
+    }
+
+    private final Paint pintura = new Paint();
+
+    // Publica el frame en un buzón de un solo hueco (0.40): el
+    // bucle del emulador solo copia píxeles y avisa; quien espera
+    // a lockCanvas es el hilo pintor. Antes lockCanvas bloqueaba
+    // el bucle de vez en cuando (picos de pintado de 12,7 ms e
+    // intervalos de 31,6 ms medidos en el móvil de pruebas) y eso era stutter
+    // de imagen y riesgo para el audio. Si el pintor va tarde,
+    // se salta al frame más reciente: a 50 Hz sobre pantalla de
+    // 60 Hz algún frame se repite/salta igual por vsync.
+    private void pintar() {
+        synchronized (cerrojoVideo) {
+            bufferVideo.rewind();
+            bitmap.copyPixelsFromBuffer(bufferVideo);
+            framePendiente = true;
+            cerrojoVideo.notify();
+        }
+    }
+
+    private void arrancarPintor() {
+        hiloPintor = new Thread(() -> {
+            while (corriendo || framePendiente) {
+                Bitmap aPintar;
+                synchronized (cerrojoVideo) {
+                    while (!framePendiente && corriendo) {
+                        try { cerrojoVideo.wait(100); }
+                        catch (InterruptedException e) { return; }
+                    }
+                    if (!framePendiente) break;
+                    // Intercambio de bitmaps: el emulador sigue
+                    // escribiendo en el otro mientras pintamos.
+                    Bitmap tmp = bitmap;
+                    bitmap = bitmapPintar;
+                    bitmapPintar = tmp;
+                    aPintar = bitmapPintar;
+                    framePendiente = false;
+                }
+                SurfaceHolder holder = superficie.getHolder();
+                Canvas canvas = null;
+                try {
+                    canvas = holder.lockCanvas();
+                    if (canvas == null) continue;
+                    // Superficie 384x272: SurfaceFlinger la escala
+                    // a la caja de la vista sin deformar.
+                    pintura.setFilterBitmap(false);
+                    canvas.drawBitmap(aPintar, 0, 0, pintura);
+                } catch (Exception e) {
+                    // Superficie no lista (giro): siguiente frame.
+                } finally {
+                    if (canvas != null)
+                        holder.unlockCanvasAndPost(canvas);
+                }
+            }
+        });
+        hiloPintor.start();
+    }
+
+    // Pantalla completa: apaisado inmersivo, como en la 0.11.
+    private void alternarCompleta() {
+        completa = !completa;
+        View decor = getWindow().getDecorView();
+        if (completa) {
+            setRequestedOrientation(
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams
+                        .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                getWindow().setDecorFitsSystemWindows(false);
+                WindowInsetsController ctrl =
+                        decor.getWindowInsetsController();
+                if (ctrl != null) {
+                    ctrl.hide(WindowInsets.Type.systemBars());
+                    ctrl.setSystemBarsBehavior(WindowInsetsController
+                            .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            }
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            diag.setVisibility(View.GONE);
+        } else {
+            setRequestedOrientation(
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            if (Build.VERSION.SDK_INT >= 30) {
+                getWindow().setDecorFitsSystemWindows(true);
+                WindowInsetsController ctrl =
+                        decor.getWindowInsetsController();
+                if (ctrl != null) ctrl.show(WindowInsets.Type.systemBars());
+            }
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            diag.setVisibility(View.GONE);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(
+            android.content.res.Configuration nueva) {
+        super.onConfigurationChanged(nueva);
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int anchoCaja = Math.min(dm.widthPixels, dm.heightPixels * 4 / 3);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                anchoCaja, anchoCaja * 3 / 4);
+        lp.gravity = Gravity.CENTER;
+        superficie.setLayoutParams(lp);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (completa) alternarCompleta();
+        else finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        corriendo = false;
+        synchronized (cerrojoVideo) { cerrojoVideo.notifyAll(); }
+        if (hiloEmu != null) {
+            try { hiloEmu.join(1500); } catch (Exception ignorado) {}
+        }
+        if (audio != null) { audio.stop(); audio.release(); audio = null; }
+        nativoCerrar();
+        super.onDestroy();
+    }
+
+    // Teclado C64 en pantalla (oculto por defecto). Códigos RETROK_*.
+    // SHIFT/CTRL/C= conmutables; resto momentáneo con repetición no
+    // necesaria: la pulsación dura mientras se toca.
+    private LinearLayout crearTeclado() {
+        // {etiqueta, códigoRetro} por filas, distribución C64.
+        Object[][][] filas = {
+            {{"F1",282},{"F3",284},{"F5",286},{"F7",288},
+             {"RESTORE",280},{"CLR",278},{"DEL",8},{"STOP",27}},
+            {{"←",96},{"1",49},{"2",50},{"3",51},{"4",52},{"5",53},
+             {"6",54},{"7",55},{"8",56},{"9",57},{"0",48},{"+",61},
+             {"-",45},{"£",92},{"HOME",278}},
+            {{"Q",113},{"W",119},{"E",101},{"R",114},{"T",116},
+             {"Y",121},{"U",117},{"I",105},{"O",111},{"P",112},
+             {"@",91},{"*",93},{"↑",273}},
+            {{"A",97},{"S",115},{"D",100},{"F",102},{"G",103},
+             {"H",104},{"J",106},{"K",107},{"L",108},{":",59},
+             {";",59},{"=",61},{"RETURN",13}},
+            {{"Z",122},{"X",120},{"C",99},{"V",118},{"B",98},
+             {"N",110},{"M",109},{",",44},{".",46},{"/",47},
+             {"↓",274},{"→",275}},
+            {{"CTRL",305},{"C=",306},{"SHIFT",304},{"SPACE",32},
+             {"←",276},{"↑",273}},
+        };
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        g.setBackgroundColor(0xCC222222);
+        for (Object[][] fila : filas) {
+            LinearLayout filaVista = new LinearLayout(this);
+            filaVista.setOrientation(LinearLayout.HORIZONTAL);
+            for (Object[] tecla : fila) {
+                String etiqueta = (String) tecla[0];
+                int codigo = (Integer) tecla[1];
+                Button b = new Button(this);
+                b.setText(etiqueta);
+                // Etiquetas largas (RESTORE/RETURN) más pequeñas y
+                // en una línea: antes se cortaban («RETU RN»).
+                b.setTextSize(etiqueta.length() > 4 ? 8 : 10);
+                b.setSingleLine(true);
+                b.setMinWidth(0); b.setMinimumWidth(0);
+                b.setPadding(1, 6, 1, 6);
+                // SHIFT/CTRL/C= conmutan. STOP retiene solo unos
+                // segundos (0.44): hace falta para el combo
+                // STOP+RESTORE a un dedo, pero antes quedaba
+                // pulsado para siempre y parecía teclado muerto.
+                boolean conmutable = codigo == 304 || codigo == 305
+                        || codigo == 306;
+                if (codigo == 27) {
+                    final boolean[] activa = {false};
+                    final android.os.Handler temporizador =
+                            new android.os.Handler(
+                                    android.os.Looper.getMainLooper());
+                    final Runnable soltar = () -> {
+                        if (activa[0]) {
+                            activa[0] = false;
+                            nativoTecla(27, false);
+                            b.setTextColor(Color.WHITE);
+                        }
+                    };
+                    b.setOnClickListener(v -> {
+                        temporizador.removeCallbacks(soltar);
+                        activa[0] = !activa[0];
+                        nativoTecla(27, activa[0]);
+                        b.setTextColor(activa[0]
+                                ? Color.GREEN : Color.WHITE);
+                        if (activa[0])
+                            temporizador.postDelayed(soltar, 4000);
+                    });
+                } else if (conmutable) {
+                    final boolean[] activa = {false};
+                    b.setOnClickListener(v -> {
+                        activa[0] = !activa[0];
+                        nativoTecla(codigo, activa[0]);
+                        b.setTextColor(activa[0]
+                                ? Color.GREEN : Color.WHITE);
+                    });
+                } else {
+                    b.setOnTouchListener((v, e) -> {
+                        // Respuesta visual al tocar (0.42): sin
+                        // ella la tecla parecía muerta aunque el
+                        // núcleo recibiera la pulsación.
+                        if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                            nativoTecla(codigo, true);
+                            b.setTextColor(Color.GREEN);
+                        } else if (e.getAction() == MotionEvent.ACTION_UP
+                                || e.getAction()
+                                        == MotionEvent.ACTION_CANCEL) {
+                            nativoTecla(codigo, false);
+                            b.setTextColor(Color.WHITE);
+                        }
+                        return true;
+                    });
+                }
+                // RETURN/HOME/SPACE más anchas, como en el C64
+                // real; si no, la etiqueta se corta por la derecha.
+                float peso = etiqueta.equals("RETURN") ? 1.7f
+                        : etiqueta.equals("HOME") ? 1.3f
+                        : etiqueta.equals("SPACE") ? 1.7f : 1f;
+                LinearLayout.LayoutParams lpB =
+                        new LinearLayout.LayoutParams(0,
+                                LinearLayout.LayoutParams.WRAP_CONTENT, peso);
+                filaVista.addView(b, lpB);
+            }
+            g.addView(filaVista);
+        }
+        return g;
+    }
+
+    // Mando puerto 2 (oculto por defecto): cruceta + fuego.
+    // Bits RETRO_DEVICE_ID_JOYPAD_*: B0 Y1 SELECT2 START3 UP4
+    // DOWN5 LEFT6 RIGHT7 A8 X9 L10 R11.
+    private LinearLayout crearMando() {
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setGravity(Gravity.CENTER);
+        fila.setBackgroundColor(0x88222222);
+        Object[][] botones = {
+            {"◀", 6}, {"▲", 4}, {"▼", 5}, {"▶", 7}, {"● FUEGO", 8},
+        };
+        final int[] mascara = {0};
+        for (Object[] par : botones) {
+            Button b = new Button(this);
+            b.setText((String) par[0]);
+            b.setTextSize(18);
+            int bit = (Integer) par[1];
+            b.setOnTouchListener((v, e) -> {
+                if (e.getAction() == MotionEvent.ACTION_DOWN)
+                    mascara[0] |= (1 << bit);
+                else if (e.getAction() == MotionEvent.ACTION_UP
+                        || e.getAction() == MotionEvent.ACTION_CANCEL)
+                    mascara[0] &= ~(1 << bit);
+                nativoMando(mascara[0]);
+                return true;
+            });
+            fila.addView(b);
+        }
+        return fila;
+    }
+}

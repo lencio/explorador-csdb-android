@@ -1,0 +1,1421 @@
+<!DOCTYPE html>
+<!-- Explorador CSDb Android (prototipo) — LencioAsimov, con la ayuda de Muse.
+     Una sola página: catálogo de demos C64 de csdb.dk por mes desde 1982,
+     ficha con captura y créditos, y lanzamiento en un emulador VICE
+     embebido (EmulatorJS, GPLv3; núcleo vice_x64 de libretro/VICE, GPLv2).
+     En Android no hay problema de CORS: la app nativa intercepta las
+     peticiones /proxy?u=... y las hace ella misma contra csdb.dk
+     (ritmo >=3 s, solo ese dominio). La página y el emulador van en
+     los assets del APK, así que emular no necesita red; el catálogo,
+     las fichas y las descargas sí. También se puede abrir una demo
+     local del móvil (.prg/.d64/.crt/.tap y .zip/.gz/.tar.gz/.tgz). -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Explorador CSDb — demos C64</title>
+<style>
+  /* Tema claro por defecto; .oscuro en <html> cambia las variables. */
+  :root{--fondo:#eef0f7;--panel:#fff;--texto:#16182b;--suave:#5a5e78;--borde:#c9cde0;
+        --cab:#23235f;--acento:#2e7d32;--sel:#dbe4ff}
+  html.oscuro{--fondo:#12121c;--panel:#1d1d2b;--texto:#eceaf6;--suave:#a7a5c0;--borde:#3a3a52;
+        --cab:#17173d;--acento:#43a047;--sel:#2c3566}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;background:var(--fondo);color:var(--texto)}
+  header{background:var(--cab);color:#fff;padding:.7rem .9rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+  header h1{font-size:1.15rem;margin:0;flex:1} header small{opacity:.85}
+  main{max-width:1100px;margin:0 auto;padding:.7rem;display:grid;gap:.7rem}
+  @media(min-width:820px){main{grid-template-columns:1fr 1fr}}
+  .panel{background:var(--panel);border:1px solid var(--borde);border-radius:12px;padding:.8rem}
+  .fila{display:flex;gap:.45rem;flex-wrap:wrap;margin:.45rem 0}
+  input,select,button{font:inherit;padding:.55rem .6rem;border-radius:9px;border:1px solid var(--borde);
+    background:var(--panel);color:var(--texto);min-height:44px} /* 44px: blanco táctil cómodo */
+  button{background:var(--cab);color:#fff;border-color:transparent;cursor:pointer}
+  button.lanzar{background:var(--acento);font-weight:700;width:100%}
+  /* Disco completo (0.7): botón secundario bajo el de lanzamiento
+     rápido; si la demo trae varios ficheros/discos se marca como
+     recomendado. Botones de disco visibles solo en multidisco. */
+  button.lanzarDisco{width:100%;margin-top:.45rem;background:var(--panel);
+    color:var(--texto);border:1px solid var(--borde)}
+  button.lanzarDisco.recomendado{border:2px solid var(--acento);font-weight:700}
+  #notaDisco{font-size:.85rem;color:var(--suave);margin:.35rem 0 0}
+  #discos{display:none;gap:.45rem;flex-wrap:wrap;margin-top:.6rem}
+  #discos.visible{display:flex}
+  #discos button{flex:1;min-width:6rem;background:var(--panel);color:var(--texto);
+    border:1px solid var(--borde)}
+  #discos button.discoActivo{background:var(--acento);color:#fff;font-weight:700}
+  input[type=search]{flex:1;min-width:9rem} label{font-size:.85rem;color:var(--suave)}
+  #lista{list-style:none;margin:0;padding:0;max-height:55vh;overflow:auto}
+  #lista li{padding:.6rem .5rem;border-bottom:1px solid var(--borde);cursor:pointer;border-radius:6px}
+  #lista li.sel{background:var(--sel)} #lista b{display:block}
+  #lista span{color:var(--suave);font-size:.85rem}
+  #captura{width:100%;image-rendering:pixelated;border-radius:8px;background:#000;display:none}
+  #emu{width:100%;aspect-ratio:4/3;background:#000;border-radius:10px;overflow:hidden}
+  /* Botón de pantalla completa (0.6): siempre visible sobre el
+     emulador, arriba a la izquierda (el menú de EmulatorJS va a la
+     derecha). En pantalla completa la caja ocupa todo y el canvas
+     mantiene su proporción con bandas negras, sin deformar. */
+  #emuCaja{position:relative;margin-top:.7rem}
+  #btnCompleta{position:absolute;top:.5rem;left:.5rem;z-index:30;
+    min-height:44px;min-width:44px;padding:.3rem .55rem;font-size:1.15rem;
+    background:rgba(20,20,40,.72);color:#fff;border:1px solid rgba(255,255,255,.55);
+    border-radius:9px}
+  #emuCaja:fullscreen{background:#000}
+  #emuCaja:fullscreen #emu{height:100%;aspect-ratio:auto;border-radius:0}
+  /* Pantalla completa propia (0.6): la Fullscreen API de elementos
+     no responde en la WebView de Android, así que la caja se fija
+     a toda la ventana y la app nativa pone inmersivo apaisado por
+     el puente AndroidCompleta. La demo mantiene 4:3 sin deformar. */
+  /* Encuadre (0.8): en el móvil de pruebas la demo salía recortada por arriba
+     en pantalla completa. Causa: la caja 4:3 ocupaba el 100% del
+     alto (100vh incluye zonas que el modo inmersivo/notch tapan o
+     que aún no se han recolocado al girar) y el canvas interno
+     384x272 no es 4:3, así que al estirarlo a la caja el borde
+     superior quedaba fuera. Arreglo: caja con un pequeño margen
+     (98% del viewport dinámico, que sí descuenta las barras),
+     alto explícito además del ancho, hueco para el notch con
+     safe-area, y canvas con object-fit:contain para que el marco
+     completo se vea centrado sin recorte ni deformación. */
+  /* Encuadre (0.9): la 0.8 seguía descentrada en el móvil de pruebas (medido en
+     captura: marco pegado arriba, hueco abajo, desplazado a la
+     derecha). Causas: el padding safe-area (en apaisado el notch
+     deja hueco solo a un lado y el flex centra dentro del hueco,
+     no en la pantalla) y los estilos en línea con los que
+     EmulatorJS dimensiona el canvas, que ganaban a este CSS.
+     Arreglo: sin padding, centrado absoluto con margin:auto
+     (simétrico por construcción), margen del 4% por lado para que
+     el marco se vea entero, y !important en caja y canvas.
+     Además se oculta el resto de la página y el canvas se escala
+     con pixelated: componer la página y escalar con suavizado en
+     fullscreen competía con el audio (petardeo medido). */
+  body.completa{overflow:hidden;background:#000}
+  body.completa header,body.completa footer,
+  body.completa main>section:first-child,
+  body.completa #btnTeclado,body.completa #teclado,
+  body.completa #diag{display:none!important}
+  body.completa #emuCaja{position:fixed;inset:0;z-index:60;margin:0;
+    background:#000}
+  body.completa #emu{position:absolute;inset:0;margin:auto;
+    width:min(88vw,117.33dvh);height:min(88dvh,66vw);
+    aspect-ratio:4/3;border-radius:0}
+  body.completa #juego,body.completa .ejs_parent,
+  body.completa .ejs_game,body.completa .ejs_canvas_parent{
+    width:100%!important;height:100%!important}
+  body.completa canvas.ejs_canvas{width:100%!important;
+    height:100%!important;display:block;object-fit:contain!important;
+    image-rendering:pixelated}
+  #estado{font-size:.9rem;color:var(--suave);min-height:1.2em}
+  .aviso{border-left:4px solid #e0a800;padding:.4rem .6rem;background:rgba(224,168,0,.12);font-size:.9rem}
+  footer{text-align:center;color:var(--suave);font-size:.85rem;padding:1rem}
+  /* Teclado C64 en pantalla (0.6): oculto por defecto, se muestra con
+     el botón «Teclado». Teclas grandes para el dedo, SPACE y RETURN
+     anchas; SHIFT/CTRL/C= son conmutables (quedan pulsadas). */
+  #btnTeclado{width:100%;margin-top:.6rem}
+  #teclado{display:none;margin-top:.5rem;background:var(--cab);
+    border-radius:10px;padding:.45rem}
+  #teclado.abierto{display:block}
+  .fila-teclas{display:flex;gap:3px;margin-bottom:3px}
+  .fila-teclas:last-child{margin-bottom:0}
+  button.tecla{flex:1 1 0;min-width:0;min-height:50px;padding:.15rem 0;
+    font-size:.82rem;font-weight:600;background:#3a3a6e;color:#fff;
+    border:1px solid #55559a;border-radius:7px;touch-action:none;
+    user-select:none;-webkit-user-select:none;
+    -webkit-tap-highlight-color:transparent}
+  button.tecla small{display:block;font-size:.58rem;font-weight:400;opacity:.75}
+  button.tecla.ancha{flex:1.9 1 0;font-size:.46rem;letter-spacing:-.03em}
+  button.tecla:focus{outline:none}
+  button.tecla.espacio{flex:5 1 0;font-size:.95rem}
+  button.tecla.activa{background:var(--acento);border-color:#fff}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Explorador CSDb</h1><small>Demos C64 de csdb.dk · emulador embebido</small></div>
+  <select id="tema" aria-label="Tema"><option value="claro">Claro</option>
+    <option value="oscuro">Oscuro</option><option value="sistema">Sistema</option></select>
+</header>
+<main>
+  <section class="panel">
+    <div class="fila">
+      <input type="month" id="mes" min="1982-01" value="1985-12" aria-label="Mes">
+      <button id="cargar">Cargar mes</button>
+      <button id="ejemplo">Ejemplo dic-1985</button>
+    </div>
+    <div class="fila">
+      <select id="tipo" aria-label="Tipo"><option value="">Todos los tipos</option>
+        <option>C64 Demo</option><option>C64 One-File Demo</option>
+        <option>C64 Basic Demo</option><option>C64 Fake Demo</option></select>
+      <input type="search" id="buscar" placeholder="Buscar nombre o grupo…">
+    </div>
+    <p id="estado">Elige un mes y pulsa «Cargar mes», o prueba el ejemplo.</p>
+    <ul id="lista"></ul>
+    <div class="fila">
+      <label>Abrir demo local (.prg/.d64/.crt/.tap/.zip/.gz/.tar.gz;
+        puedes elegir varios discos a la vez)
+        <input type="file" id="fichero" multiple style="width:100%"></label>
+    </div>
+  </section>
+  <section class="panel">
+    <img id="captura" alt="Captura de la demo en CSDb">
+    <h2 id="fNombre">Sin demo seleccionada</h2>
+    <p id="fMeta"></p><p id="fCreditos"></p>
+    <div class="fila" id="fFicheros"></div>
+    <button class="lanzar" id="lanzar" disabled>▶ Lanzar en el emulador</button>
+    <button class="lanzarDisco" id="lanzarDisco" disabled>💾 Disco completo (1541 real)</button>
+    <p id="notaDisco"></p>
+    <div id="legadoWeb">
+    <div id="discos" aria-label="Cambiar de disco"></div>
+    <div id="emuCaja"><div id="emu"></div>
+      <button id="btnCompleta" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
+    </div>
+    <button id="btnTeclado" aria-expanded="false">⌨ Teclado</button>
+    <button id="btnRapida" aria-pressed="false">⏩ Carga rápida</button>
+    <div id="teclado" aria-label="Teclado Commodore 64"></div>
+    <p id="diag" style="font-family:monospace;font-size:.85rem;word-break:break-all"></p>
+    <p><small>Los controles táctiles vienen ocultos; se activan desde el menú
+      del emulador si los necesitas. El sonido arranca tras el primer toque
+      (política de los navegadores).</small></p>
+    </div>
+  </section>
+</main>
+<footer><b>LencioAsimov</b>, con la ayuda de <b>Muse</b> (asistente personal de Meta).
+  Emulación: núcleo VICE nativo (GPL). Datos: csdb.dk.</footer>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+// En la app Android el emulador es nativo (0.37): la caja negra,
+// el teclado y la carga rápida de la época EmulatorJS no hacen
+// nada ahí y confundían (el usuario, 2026-12-31: «el teclado tampoco
+// funciona»). Se ocultan; teclado, mando, discos y pantalla
+// completa viven en la pantalla nativa del emulador.
+if(window.AndroidNativo){
+  const legado=$("legadoWeb"); if(legado) legado.style.display="none";
+}
+const TIPOS=["C64 Demo","C64 One-File Demo","C64 Basic Demo","C64 Fake Demo"];
+let demos=[], seleccionada=null, ficheroLocal=null; // {nombre, datos:ArrayBuffer}
+let ficherosLocales=[]; // todos los ficheros de la demo local (multidisco)
+function guardarClave(clave,valor){
+  try{ if(window.AndroidEstado) AndroidEstado.guardar(clave,valor);
+       else localStorage.setItem(clave,valor); }catch(e){}
+}
+function leerClave(clave){
+  try{ if(window.AndroidEstado) return AndroidEstado.leer(clave)||"";
+       return localStorage.getItem(clave)||""; }catch(e){ return ""; }
+}
+
+/* ---------- Tema claro/oscuro/sistema, guardado ---------- */
+function aplicarTema(){
+  const t=$("tema").value;
+  const oscuro=t==="oscuro"||(t==="sistema"&&matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.classList.toggle("oscuro",oscuro);
+  guardarClave("tema",t);
+}
+$("tema").value=leerClave("tema")||"claro";
+$("tema").onchange=aplicarTema; aplicarTema();
+
+/* ---------- Acceso a CSDb vía puente nativo ---------- */
+// GET /proxy?u=<url csdb.dk codificada>: lo intercepta la app Android.
+// Peticiones serializadas con >=3 s entre una y otra, como la app de escritorio.
+let ultimaPeticion=0;
+async function pedirCsdb(url){
+  const espera=Math.max(0,3000-(Date.now()-ultimaPeticion));
+  if(espera) await new Promise(r=>setTimeout(r,espera));
+  ultimaPeticion=Date.now();
+  const r=await fetch("/proxy?u="+encodeURIComponent(url)); // lo atiende el puente nativo
+  if(r.status===429) throw new Error("CSDb ha limitado las peticiones (429). Espera unos minutos.");
+  if(!r.ok) throw new Error("CSDb respondió "+r.status);
+  return r;
+}
+const decodificar=s=>{const t=document.createElement("textarea");t.innerHTML=s;return t.value};
+
+// Catálogo del mes: latestreleases.php hasta fin de mes, count adaptativo
+// (época dorada: meses con miles de releases de todo tipo).
+async function cargarMes(){
+  const mes=$("mes").value; if(!mes) return;
+  const [ano,mesNum]=mes.split("-").map(Number);
+  const ultimoDia=new Date(ano,mesNum,0).getDate();
+  $("estado").textContent="Cargando "+mes+" desde CSDb…";
+  try{
+    for(const count of [1200,3000,6000]){
+      const url=`https://csdb.dk/latestreleases.php?count=${count}&day=${ultimoDia}&month=${mesNum}&year=${ano}&page=1`;
+      const html=await (await pedirCsdb(url)).text();
+      demos=parsearListado(html,mes);
+      const fechas=[...html.matchAll(/\d{4}-\d{2}-\d{2}/g)].map(m=>m[0]);
+      if(fechas.some(f=>f<mes+"-01")) break; // el listado cubre el mes entero
+    }
+    $("estado").textContent=demos.length+" demos en "+mes+".";
+    guardarEstado();
+  }catch(e){
+    $("estado").textContent="No se pudo cargar: "+e.message+
+      " ¿Tiene el móvil conexión a internet?";
+    demos=[];
+  }
+  pintarLista();
+}
+// Mismo parseo que la app de escritorio (ClienteCsdb.ParsearListado).
+function parsearListado(html,mes){
+  const out=[],vistos=new Set();
+  for(const fila of html.matchAll(/<tr>(.*?)<\/tr>/gs)){
+    const m=fila[1].match(/release\/\?id=(\d+)">([^<]+)<\/a>.*?releasetype_id=\d+[^>]*>([^<]+)<\/a>.*?(\d{4}-\d{2}-(?:\d{2}|\?\?))/s);
+    if(!m) continue;
+    const tipo=decodificar(m[3]).trim();
+    let fecha=m[4]; if(fecha.endsWith("-??")) fecha=fecha.slice(0,7);
+    if(!TIPOS.includes(tipo)||!fecha.startsWith(mes)) continue;
+    const id=+m[1]; if(vistos.has(id)) continue; vistos.add(id);
+    const grupos=[...fila[1].matchAll(/href="\/(?:group|scener)\/\?id=\d+">([^<]+)<\/a>/g)]
+      .map(g=>decodificar(g[1]).trim()).filter(Boolean);
+    out.push({id,nombre:decodificar(m[2]).trim(),grupo:grupos.join(", "),tipo,fecha});
+  }
+  return out.sort((a,b)=>b.fecha.localeCompare(a.fecha)||a.nombre.localeCompare(b.nombre));
+}
+
+/* ---------- Lista y ficha ---------- */
+function pintarLista(){
+  const tipo=$("tipo").value, q=$("buscar").value.toLowerCase();
+  const ul=$("lista"); ul.innerHTML="";
+  for(const d of demos){
+    if(tipo&&d.tipo!==tipo) continue;
+    if(q&&!(d.nombre+" "+d.grupo).toLowerCase().includes(q)) continue;
+    const li=document.createElement("li");
+    li.innerHTML="<b></b><span></span>";
+    li.querySelector("b").textContent=d.nombre;
+    li.querySelector("span").textContent=[d.grupo,d.fecha,d.tipo].filter(Boolean).join(" · ");
+    if(seleccionada&&seleccionada.id===d.id) li.className="sel";
+    li.onclick=()=>seleccionar(d);
+    ul.appendChild(li);
+  }
+}
+$("tipo").onchange=()=>{pintarLista();guardarEstado();};
+$("buscar").oninput=()=>{pintarLista();guardarEstado();};
+$("cargar").onclick=cargarMes;
+/* Estado de navegación persistente (0.7): al relanzar una demo la
+   página se recarga y el selector volvía a diciembre de 1985.
+   Se guardan mes, tipo, búsqueda y la lista cargada, y se
+   restauran al volver: el usuario sigue donde estaba mirando. */
+// Estado en SharedPreferences vía puente nativo (0.13): el origen
+// 127.0.0.1:puerto-aleatorio cambiaba en cada arranque y
+// localStorage se perdía; así mes/año sobreviven a cerrar la app
+// y a instalar una actualización encima.
+function guardarEstado(){
+  guardarClave("estadoExplorador",JSON.stringify({
+    mes:$("mes").value,tipo:$("tipo").value,buscar:$("buscar").value,
+    demos,estado:$("estado").textContent}));
+}
+function restaurarEstado(){
+  try{
+    const e=JSON.parse(leerClave("estadoExplorador")||"null");
+    if(!e) return;
+    if(e.mes) $("mes").value=e.mes;
+    if(e.tipo!=null) $("tipo").value=e.tipo;
+    if(e.buscar!=null) $("buscar").value=e.buscar;
+    if(Array.isArray(e.demos)&&e.demos.length){
+      demos=e.demos; pintarLista();
+      if(e.estado) $("estado").textContent=e.estado;
+    }
+  }catch(err){}
+}
+$("mes").addEventListener("change",guardarEstado);
+
+// Ejemplo real incrustado (diciembre 1985, obtenido de csdb.dk el 2026-12-30):
+// demuestra lista/ficha sin red; lanzar descarga la demo de CSDb.
+const EJEMPLO=[{"id":144003,"nombre":"V8 Music","grupo":"Commandos","tipo":"C64 One-File Demo","fecha":"1985-12-31"},{"id":154971,"nombre":"One Man and His Droid Music","grupo":"Weststadt Cracker Gießen","tipo":"C64 One-File Demo","fecha":"1985-12-31"},{"id":150996,"nombre":"Music 3D Skramble","grupo":"Weststadt Cracker Gießen","tipo":"C64 One-File Demo","fecha":"1985-12-30"},{"id":161117,"nombre":"100 Years","grupo":"Curesoft","tipo":"C64 One-File Demo","fecha":"1985-12-29"},{"id":10253,"nombre":"Rambo Music Selector","grupo":"Flying Crackers","tipo":"C64 One-File Demo","fecha":"1985-12-23"},{"id":212320,"nombre":"X-Mas Gift","grupo":"Danish Elite","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":196602,"nombre":"Rambo Music","grupo":"Commandos","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":87861,"nombre":"Hugh Riley X-Mas","grupo":"Hugh Riley","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":94082,"nombre":"Compunet Christmas Demo","grupo":"","tipo":"C64 One-File Demo","fecha":"1985-12"}];
+$("ejemplo").onclick=()=>{demos=EJEMPLO;$("mes").value="1985-12";
+  $("estado").textContent="Ejemplo real: diciembre de 1985 (9 demos).";
+  pintarLista();guardarEstado();};
+
+async function seleccionar(d){
+  seleccionada=d; ficheroLocal=null; pintarLista();
+  $("fNombre").textContent=d.nombre;
+  $("fMeta").textContent=[d.grupo,d.fecha,d.tipo,"CSDb #"+d.id].filter(Boolean).join(" · ");
+  $("fCreditos").textContent=""; $("fFicheros").innerHTML="";
+  // La captura se muestra con <img> directo de csdb.dk: para mostrarla no
+  // hace falta CORS (solo haría falta para leer sus píxeles).
+  const cap=$("captura"); cap.style.display="none";
+  cap.onload=()=>cap.style.display="block"; cap.onerror=()=>cap.style.display="none";
+  cap.src=`https://csdb.dk/gfx/releases/${Math.floor(d.id/1000)*1000}/${d.id}.png`;
+  $("lanzar").disabled=false; $("lanzarDisco").disabled=false;
+  $("lanzarDisco").classList.remove("recomendado"); $("notaDisco").textContent="";
+  try{ // Ficha XML vía puente nativo: créditos y enlaces internos de descarga.
+    const xml=await (await pedirCsdb("https://csdb.dk/webservice/?type=release&id="+d.id)).text();
+    const doc=new DOMParser().parseFromString(xml,"text/xml");
+    const creditos=[...doc.querySelectorAll("Credit")].map(c=>
+      c.querySelector("CreditType")?.textContent+": "+c.querySelector("Handle > Handle")?.textContent)
+      .filter(s=>!s.includes("undefined"));
+    $("fCreditos").textContent=creditos.join(" · ");
+    d.descargas=[...doc.querySelectorAll("DownloadLink > Link")].map(l=>l.textContent.trim());
+    $("fFicheros").innerHTML=d.descargas.map(u=>
+      `<span>${u.split("/").pop()}</span>`).join(" ");
+    // Si trae varios ficheros o nombre de disco, el modo disco
+    // completo es el que tiene sentido: se recomienda visiblemente
+    // sin esconder la vía rápida.
+    const internos=d.descargas.filter(u=>u.includes("getinternalfile.php"));
+    if(internos.length>1||internos.some(u=>/\.(d64|d81|g64|x64)(\.|$)/i.test(u))){
+      $("lanzarDisco").classList.add("recomendado");
+      $("notaDisco").textContent="Trae disco(s): «Lanzar en el emulador» "+
+        "usa disco completo con 1541 real y genera la lista de discos sola.";
+    }
+  }catch(e){ $("fCreditos").textContent="(Ficha no cargada: "+e.message+")"; }
+}
+
+/* ---------- Descompresión en el navegador ---------- */
+// gzip con DecompressionStream nativo; zip/tar parseados a mano (formatos
+// simples) para no depender de librerías. .rar/.7z/.bz2/.xz: no soportados.
+async function gunzip(datos){
+  const flujo=new Blob([datos]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return await new Response(flujo).arrayBuffer();
+}
+async function descomprimir(nombre,datos){
+  const n=nombre.toLowerCase();
+  if(n.endsWith(".gz")&&!n.endsWith(".tar.gz"))
+    return [{nombre:nombre.slice(0,-3),datos:await gunzip(datos)}];
+  if(n.endsWith(".tar.gz")||n.endsWith(".tgz")) return leerTar(await gunzip(datos));
+  if(n.endsWith(".tar")) return leerTar(datos);
+  if(n.endsWith(".zip")) return await leerZip(datos);
+  return [{nombre,datos}];
+}
+function leerTar(datos){
+  const out=[],v=new Uint8Array(datos),dec=new TextDecoder();
+  for(let o=0;o+512<=v.length;){
+    const nombre=dec.decode(v.subarray(o,o+100)).replace(/\0.*$/,"");
+    if(!nombre) break;
+    const tam=parseInt(dec.decode(v.subarray(o+124,o+136)).replace(/\0.*$/,"").trim()||"0",8);
+    if(v[o+156]!==53) out.push({nombre:nombre.split("/").pop(),
+      datos:datos.slice(o+512,o+512+tam)}); // tipo '5' = carpeta
+    o+=512+Math.ceil(tam/512)*512;
+  }
+  return out.filter(f=>f.nombre);
+}
+async function leerZip(datos){
+  const v=new DataView(datos),out=[];let o=0;
+  while(o+30<=datos.byteLength&&v.getUint32(o,true)===0x04034b50){
+    const metodo=v.getUint16(o+8,true),tamComp=v.getUint32(o+18,true);
+    const nLen=v.getUint16(o+26,true),eLen=v.getUint16(o+28,true);
+    const nombre=new TextDecoder().decode(new Uint8Array(datos,o+30,nLen));
+    const ini=o+30+nLen+eLen, comp=datos.slice(ini,ini+tamComp);
+    if(!nombre.endsWith("/")){
+      let datosF=comp;
+      if(metodo===8){ // deflate crudo
+        const flujo=new Blob([comp]).stream()
+          .pipeThrough(new DecompressionStream("deflate-raw"));
+        datosF=await new Response(flujo).arrayBuffer();
+      }
+      out.push({nombre:nombre.split("/").pop(),datos:datosF});
+    }
+    o=ini+tamComp;
+  }
+  return out;
+}
+const LANZABLES=[".d64",".d81",".g64",".x64",".crt",".prg",".t64",".tap"];
+function principal(ficheros){ // disco > crt > prg > cinta, como la app de escritorio
+  const orden=[".d64",".d81",".g64",".x64",".crt",".prg",".t64",".tap"];
+  const cand=ficheros.filter(f=>LANZABLES.some(e=>f.nombre.toLowerCase().endsWith(e)));
+  cand.sort((a,b)=>orden.findIndex(e=>a.nombre.toLowerCase().endsWith(e))
+                  -orden.findIndex(e=>b.nombre.toLowerCase().endsWith(e))
+                  ||numeroDisco(a.nombre)-numeroDisco(b.nombre)
+                  ||a.nombre.length-b.nombre.length);
+  return cand[0];
+}
+
+/* Discos de un paquete, ordenados como en la app de escritorio:
+   side1/disk1/disco1/part1 o sufijo -a primero, side2..9 detrás,
+   a igualdad ruta más corta y orden alfabético. La lista .m3u la
+   genera la app: el usuario no prepara nada. */
+const EXT_DISCO=[".d64",".d81",".g64",".x64"];
+function numeroDisco(nombre){
+  const n=nombre.toLowerCase().replace(/\.[^.]+$/,"");
+  // Disco y cara juntos: 1a, 1b, 2a... o disk1a/side1b (Edge of
+  // Disgrace pide «disk 1, side A»: sin esto el orden salía mal).
+  const dc=n.match(/(\d)[\s._-]?([a-z])$/);
+  if(dc) return (+dc[1]-1)*2+(dc[2].charCodeAt(0)-96);
+  const m=n.match(/(?:side|disk|disco|part|parte|cd)[\s._-]?(\d)\b/);
+  if(m) return +m[1];
+  const cero=n.match(/[\s._-](\d)$/);
+  if(cero) return +cero[1]; // _0 arranque, _1, _2...
+  const l=n.match(/[\s._-]([a-z])$|[\(\[]([a-z])[\)\]]$/);
+  if(l) return (l[1]||l[2]).charCodeAt(0)-96; // a=1, b=2...
+  return 1;
+}
+function discosDe(ficheros){
+  // Sin duplicados: una ficha puede traer el mismo disco en dos
+  // zip distintos (p. ej. Edge of Disgrace); se deduplica por
+  // contenido (tamaño + muestras), no solo por nombre.
+  const vistos=new Set();
+  return ficheros
+    .filter(f=>EXT_DISCO.some(e=>f.nombre.toLowerCase().endsWith(e)))
+    .filter(f=>{const v=new Uint8Array(f.datos);
+      const muestra=o=>[...v.subarray(o,o+64)].join(",");
+      const clave=v.length+"|"+muestra(0)+"|"+
+        muestra(Math.max(0,(v.length>>1)-32))+"|"+muestra(Math.max(0,v.length-64));
+      if(vistos.has(clave)) return false; vistos.add(clave); return true;})
+    .sort((a,b)=>numeroDisco(a.nombre)-numeroDisco(b.nombre)
+      ||a.nombre.length-b.nombre.length
+      ||a.nombre.localeCompare(b.nombre));
+}
+/* Zip sin comprimir (método store) creado en la página: empaqueta
+   la lista .m3u generada y los discos para EmulatorJS, que lo
+   descomprime con su extractzip.js y arranca por la lista. La
+   .m3u va la primera entrada a propósito: EmulatorJS elige el
+   primer fichero con extensión soportada del zip. */
+const TABLA_CRC=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;
+  for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(v){let c=0xffffffff;
+  for(let i=0;i<v.length;i++)c=TABLA_CRC[(c^v[i])&0xff]^(c>>>8);
+  return (c^0xffffffff)>>>0}
+function crearZip(entradas){ // [{nombre, datos:ArrayBuffer}]
+  const enc=new TextEncoder(), partes=[], central=[]; let pos=0;
+  for(const e of entradas){
+    const nombre=enc.encode(e.nombre), datos=new Uint8Array(e.datos);
+    const crc=crc32(datos);
+    const cab=new DataView(new ArrayBuffer(30));
+    cab.setUint32(0,0x04034b50,true); cab.setUint16(4,20,true);
+    cab.setUint32(14,crc,true);
+    cab.setUint32(18,datos.length,true); cab.setUint32(22,datos.length,true);
+    cab.setUint16(26,nombre.length,true);
+    partes.push(new Uint8Array(cab.buffer),nombre,datos);
+    const cen=new DataView(new ArrayBuffer(46));
+    cen.setUint32(0,0x02014b50,true); cen.setUint16(4,20,true);
+    cen.setUint16(6,20,true); cen.setUint32(16,crc,true);
+    cen.setUint32(20,datos.length,true); cen.setUint32(24,datos.length,true);
+    cen.setUint16(28,nombre.length,true); cen.setUint32(42,pos,true);
+    central.push(new Uint8Array(cen.buffer),nombre);
+    pos+=30+nombre.length+datos.length;
+  }
+  const tamCentral=central.reduce((a,c)=>a+c.length,0);
+  const fin=new DataView(new ArrayBuffer(22));
+  fin.setUint32(0,0x06054b50,true);
+  fin.setUint16(8,entradas.length,true); fin.setUint16(10,entradas.length,true);
+  fin.setUint32(12,tamCentral,true); fin.setUint32(16,pos,true);
+  const todo=[...partes,...central,new Uint8Array(fin.buffer)];
+  const total=todo.reduce((a,c)=>a+c.length,0), out=new Uint8Array(total);
+  let o=0; for(const c of todo){out.set(c,o);o+=c.length}
+  return out.buffer;
+}
+/* Botones «Disco 1/2…» visibles durante la ejecución multidisco:
+   cambio en caliente con setCurrentDisk, sin reiniciar. */
+function pintarBotonesDisco(n,nombres=[]){
+  const cont=$("discos"); cont.innerHTML="";
+  cont.classList.toggle("visible",n>1);
+  for(let i=0;i<n;i++){
+    const b=document.createElement("button");
+    // Nombre real del disco en el botón: la demo pide «disk 1,
+    // side A» y hay que saber cuál es (p. ej. _0, _1a, _1b).
+    const corto=(nombres[i]||"").replace(/\.[^.]+$/,"");
+    b.type="button";
+    b.textContent="💾 Disco "+(i+1)+(corto?" · "+corto:"");
+    b.onclick=()=>{
+      try{ window.EJS_emulator.gameManager.setCurrentDisk(i); }catch(e){}
+      marcarDiscoActivo(); /* 0.35: sin carga rápida automática al cambiar de disco: no acelera (cap CPU ~50 fps) y las ráfagas turbo bloquean el hilo y petardean el audio en las cargas de parte */
+      $("estado").textContent="Disco "+(i+1)+" insertado.";
+    };
+    cont.appendChild(b);
+  }
+  marcarDiscoActivo();
+}
+function marcarDiscoActivo(){
+  let actual=null;
+  try{ actual=window.EJS_emulator.gameManager.getCurrentDisk(); }catch(e){}
+  [...$("discos").children].forEach((b,i)=>
+    b.classList.toggle("discoActivo",i===actual));
+}
+
+/* Extrae el primer PRG de un .d64 (directorio en pista 18). Lanzar el
+   PRG es instantáneo; cargar el disco con 1541 emulada tarda minutos.
+   Las demos con cargador de disco propio necesitarán el .d64 entero:
+   si no hay PRG en el directorio, se lanza el disco tal cual. */
+function prgDeD64(datos){
+  const v=new Uint8Array(datos);
+  const sectoresPorPista=t=>t<18?21:t<25?19:t<31?18:17;
+  const offset=(t,s)=>{let o=0;for(let i=1;i<t;i++)o+=sectoresPorPista(i)*256;return o+s*256};
+  if(datos.byteLength<174848) return null;
+  let t=18,s=1; // primer sector del directorio
+  for(let vuelta=0;vuelta<20&&t===18;vuelta++){
+    const base=offset(t,s);
+    for(let e=0;e<8;e++){
+      const entrada=base+e*32, tipo=v[entrada+2];
+      if((tipo&0x0f)!==2) continue; // solo PRG
+      let ft=v[entrada+3],fs=v[entrada+4]; const partes=[];
+      for(let n=0;n<800&&ft>0;n++){
+        const o=offset(ft,fs), nt=v[o], ns=v[o+1];
+        partes.push(v.subarray(o+2, nt===0?o+ns+1:o+256));
+        ft=nt; fs=ns;
+      }
+      const total=partes.reduce((a,p)=>a+p.length,0);
+      const prg=new Uint8Array(total); let pos=0;
+      for(const p of partes){prg.set(p,pos);pos+=p.length}
+      return prg.buffer;
+    }
+    t=v[base]; s=v[base+1];
+  }
+  return null;
+}
+
+/* ---------- Ritmo y audio (arreglo 0.5) + diagnóstico temporal ---------- */
+// En el móvil modesto la sincronización de audio de RetroArch con la
+// latencia por defecto (64 ms) frenaba el bucle a ~32 fps, y el
+// fast-forward de la 0.4 daba 50 fps pero con cientos de huecos de
+// audio (microcortes). La configuración buena, medida en el aparato
+// (50,0 fps, 1 hueco en 28 s con «V8 Music»): sin fast-forward,
+// latencia de audio 256 ms, sincronización y rate control activos,
+// refresco declarado 50,12 Hz y entrega de rAF a 50,12 Hz.
+// OJO: emulator.min.js inyecta esta cfg AL PRINCIPIO de retroarch.cfg
+// porque en claves duplicadas gana la primera; si se añade al final,
+// RetroArch la ignora en silencio (eso pasó en las primeras pruebas).
+// En disco completo (0.7) la 1541 verdadera da picos de CPU al
+// cargar y el audio puede petardear (Edge of Disgrace: 47,7 fps,
+// +4 huecos en 50 s). Subir la latencia a 512 ms en ese modo lo
+// empeoró mucho (31 fps, cientos de huecos): se queda en 256.
+// OJO con el retorno: «return» y la cadena en la misma línea; con
+// salto de línea JS devuelve undefined (ASI) y la cfg no se aplica:
+// eso dejó la app a 32 fps en las pruebas de la 0.7.
+// Variante de carga en disco (0.30, pruebas medidas en el móvil de pruebas):
+// «nulo» = drivers de vídeo/audio nulos en el frontend durante la
+// sesión de disco, para ver si el cap de ~48 fps en carga con 1541
+// real es sincronización del frontend o CPU del núcleo en el A55.
+// «barato» = sin bordes VIC y muestreo 22050 en modo disco.
+window.__variante="base"; // variantes nulo/barato/libre probadas en 0.30-0.32: ninguna rompió el cap de CPU
+function cfgAudio(latencia,sync){ return "audio_latency = "+latencia+"\n"+
+  ((window.__variante==="nulo"&&window.__discoCompleto)?
+    "audio_driver = \"null\"\nvideo_driver = \"null\"\naudio_sync = false\n":
+    (window.__variante==="libre"&&window.__discoCompleto)?
+    "audio_sync = false\n":
+    "audio_sync = "+(sync===false?"false":"true")+"\n")+
+  "audio_rate_control = "+
+  ((window.__variante==="libre"&&window.__discoCompleto)?"false":"true")+"\n"+
+  // Rate control con más margen (0.11): permite ajustar el tempo
+  // un 2% para absorber picos sin hueco audible.
+  "audio_rate_control_delta = "+(window.__discoCompleto?"0.005":"0.02")+"\n"+
+  "audio_max_timing_skew = "+(window.__discoCompleto?"0.05":"0.10")+"\n"+
+  // Bloques de audio pequeños (0.10): entrega más frecuente a
+  // WebAudio para que un pico de CPU no deje hueco audible.
+  "audio_block_frames = "+(window.__discoCompleto?"1024":"128")+"\n"+
+  // Carga rápida (0.16): sin silenciar el audio en FF, el buffer
+  // de latencia alta se llena y frena el bucle a tiempo real
+  // (medido: FF activo pero ~45 fps cargando disco).
+  "audio_fastforward_mute = true\n"+
+  "fastforward_frameskip = true\n"+
+  "fastforward_ratio = 10.0\n"+
+  "video_refresh_rate = "+(window.__refresco||50.12)+"\n"+
+  "video_vsync = false\n"+
+  // Canvas interno pequeño (384x272, resolución C64 con bordes):
+  // componer 720px en la WebView competía con el audio (pista de
+  // el usuario: con el emulador fuera de pantalla sonaba mejor).
+  "video_custom_viewport_width = 384\n"+
+  "video_custom_viewport_height = 272\n"+
+  "video_aspect_ratio_auto = false\n"+
+  "video_aspect_ratio_index = 19\n"+
+  // Teclado C64 en pantalla (0.6): game focus automático para que
+  // las teclas vayan al núcleo y no a los atajos de RetroArch.
+  "input_auto_game_focus = 1\n"; }
+window.__cfgAudio=cfgAudio(256);
+const VAR={tasa:48000,sid:"ReSID"};
+// Carga rápida automática en modo disco (0.13): el warp del núcleo
+// se activa (rótulo Fast-Forward) pero el ritmo del frontend lo
+// capa a tiempo real, así que cargar con 1541 real tardaba
+// minutos. Al lanzar en disco completo se activa el fast-forward
+// de RetroArch sin límite y se apaga solo cuando empieza la
+// música (nivel de audio), al agotar el presupuesto de frames o
+// a los 75 s. Al cambiar de disco se reactiva para la parte
+// siguiente. Botón «⏩ Carga rápida» para forzarlo a mano.
+window.__ff={activo:false,desde:0,frames0:0,manual:false};
+function ponerRapida(activa,manual){
+  const F=window.__ff;
+  try{
+    const gm=window.EJS_emulator&&window.EJS_emulator.gameManager;
+    if(!gm||!gm.toggleFastForward) return false;
+    if(activa&&gm.setFastForwardRatio) gm.setFastForwardRatio(0) /* 0=sin límite */;
+    gm.toggleFastForward(activa?1:0);
+  }catch(e){ return false; }
+  F.activo=activa; F.manual=!!manual;
+  // Durante la carga rápida (0.14) se oculta el canvas y se
+  // suspende el audio: componer la imagen en la WebView y la
+  // sincronización de audio capaban el bucle a tiempo real
+  // (medido: FF activo pero ~46-50 fps cargando).
+  try{ $("emuCaja").style.visibility=activa?"hidden":"visible"; }catch(e){}
+  for(const c of window.__ctxAudio||[]){
+    try{ if(!activa) c.resume(); }catch(e){} } // 0.19: suspender frenaba el bucle
+  if(activa){ F.desde=Date.now();
+    try{F.frames0=window.EJS_emulator.gameManager.getFrameNum()||0;}catch(e){F.frames0=0;}
+    window.__rafHz=60; window.__rafTurbo=true;
+  }else{ window.__rafHz=50.12; window.__rafTurbo=false; }
+  const b=$("btnRapida"); if(b){b.setAttribute("aria-pressed",activa?"true":"false");
+    b.textContent=activa?"⏩ Cargando rápido… (toca para parar)":"⏩ Carga rápida";}
+  return true;
+}
+function armarRapida(){
+  // Espera a que el núcleo arranque y activa la carga rápida.
+  let intentos=0;
+  const t=setInterval(()=>{
+    intentos++;
+    let frames=null;
+    try{frames=window.EJS_emulator.gameManager.getFrameNum();}catch(e){}
+    if(frames!=null&&frames>5){ clearInterval(t); ponerRapida(true,false); }
+    else if(intentos>40) clearInterval(t);
+  },500);
+}
+setInterval(()=>{
+  const F=window.__ff; if(!F.activo||F.manual) return;
+  let frames=null;
+  try{frames=window.EJS_emulator.gameManager.getFrameNum();}catch(e){}
+  const A=window.__aud, ahora=Date.now();
+  const musica=A.rms>0.02&&(ahora-A.rmsT)<1500&&(ahora-F.desde)>4000;
+  const presupuesto=frames!=null&&(frames-F.frames0)>9000;
+  if(musica||presupuesto||(ahora-F.desde)>75000) ponerRapida(false,false);
+},500);
+
+// Diagnóstico temporal: fps reales y huecos de audio WebAudio, para
+// que el usuario verifique velocidad y continuidad; se retira al confirmar.
+window.__ctxAudio=[];
+window.__aud={src:0,huecos:0,maxHueco:0,finPrev:0,rms:0,rmsT:0};
+(function(){const Orig=window.AudioContext||window.webkitAudioContext;
+ if(!Orig)return;
+ function Envuelto(...a){
+   const c=new Orig({sampleRate:VAR.tasa}); window.__ctxAudio.push(c);
+   const crearSrc=c.createBufferSource.bind(c);
+   c.createBufferSource=function(){
+     const n=crearSrc(), startOrig=n.start.bind(n);
+     n.start=function(when=0,...r){
+       const t0=Math.max(when||0,c.currentTime), A=window.__aud;
+       A.src++;
+       if(A.finPrev&&t0>A.finPrev+0.01){A.huecos++;
+         A.maxHueco=Math.max(A.maxHueco,(t0-A.finPrev)*1000);}
+       if(n.buffer){A.finPrev=Math.max(A.finPrev,t0+n.buffer.duration);
+         // Nivel del buffer: detectar cuándo empieza la música
+         // para parar la carga rápida automática (0.13).
+         try{const d=n.buffer.getChannelData(0);let m=0;
+           for(let i=0;i<d.length;i+=64){const a=Math.abs(d[i]);if(a>m)m=a;}
+           A.rms=m; A.rmsT=Date.now();}catch(e){}}
+       return startOrig(when,...r);};
+     return n;};
+   return c;}
+ Envuelto.prototype=Orig.prototype; window.AudioContext=Envuelto;})();
+let __diagPrev=null;
+// Registro de huecos cada 5 s (0.11) para distinguir el régimen
+// estable en pantalla completa de los picos al girar/entrar/salir.
+window.__audLog=[];
+setInterval(()=>{window.__audLog.push(
+  Math.round(performance.now()/1000)+":"+
+  (document.body.classList.contains("completa")?"F":"V")+
+  window.__aud.huecos);
+  if(window.__audLog.length>24)window.__audLog.shift();},5000);
+// Entrega de requestAnimationFrame a 50,12 Hz (PAL) colgando del
+// refresco de 60 Hz de la pantalla.
+(function(){
+  const rafOriginal=window.requestAnimationFrame.bind(window);
+  let pendientes=[], ultimo=0;
+  window.__rafHz=50.12;
+  // Turbo (0.17): en carga rápida los callbacks se entregan por
+  // setTimeout sin esperar al vsync; el FF de RetroArch no
+  // multiplicaba frames en esta build (medido ~45-53 fps) y el
+  // bucle quedaba capado a tiempo real con CPU al 29%.
+  window.__rafTurbo=false;
+  let colaTurbo=[], turboProgramado=false;
+  function correrTurbo(){
+    turboProgramado=false;
+    // Presupuesto por ráfaga (0.31): con 12 ms solo cabía un frame
+    // (msCb medido 10,9 ms en el móvil de pruebas) y el setTimeout entre
+    // ráfagas capaba a ~50 fps. Con 120 ms caben ~11 frames y el
+    // coste del temporizador se diluye; la UI se congela en
+    // ráfagas cortas solo durante la carga rápida.
+    const fin=performance.now()+120;
+    while(colaTurbo.length&&performance.now()<fin){
+      const cb=colaTurbo.shift();
+      // Timestamp virtual (0.22): RetroArch limita el bucle
+      // según el tiempo entre callbacks; avanzarlo 20 ms por
+      // callback le hace creer que toca otro frame ya.
+      window.__tVirt=(window.__tVirt||performance.now())+20;
+      const tCb=performance.now();
+      try{cb(window.__tVirt);}catch(e){}
+      window.__msCb=(window.__msCb||0)*0.9+(performance.now()-tCb)*0.1;
+    }
+    if(colaTurbo.length&&!turboProgramado){
+      turboProgramado=true; setTimeout(correrTurbo,0); }
+  }
+  window.requestAnimationFrame=function(cb){
+    if(window.__rafTurbo){
+      colaTurbo.push(cb);
+      if(!turboProgramado){ turboProgramado=true; setTimeout(correrTurbo,0); }
+      return 1; }
+    pendientes.push(cb);return pendientes.length;};
+  window.cancelAnimationFrame=function(){};
+  (function bucle(t){
+    if(t-ultimo>=1000/(window.__rafHz||50.12)-1){
+      ultimo=t; const lista=pendientes; pendientes=[];
+      for(const cb of lista){const tCb=performance.now();
+        try{cb(t);}catch(e){}
+        window.__msCb=(window.__msCb||0)*0.9+(performance.now()-tCb)*0.1;}
+    }
+    rafOriginal(bucle);
+  })(0);
+})();
+setInterval(()=>{
+  const el=document.getElementById("diag"); if(!el)return;
+  let frames=null;
+  try{frames=window.EJS_emulator.gameManager.getFrameNum();}catch(e){}
+  const ahora=performance.now();
+  let fps="—";
+  if(frames!=null&&__diagPrev&&frames>__diagPrev.f){
+    fps=((frames-__diagPrev.f)/((ahora-__diagPrev.t)/1000)).toFixed(1);
+  }
+  if(frames!=null)__diagPrev={f:frames,t:ahora};
+  const ctx=window.__ctxAudio[window.__ctxAudio.length-1], A=window.__aud;
+  let discos=""; try{const gm=window.EJS_emulator.gameManager;
+    discos=" discos="+gm.getDiskCount()+" actual="+(gm.getCurrentDisk()+1);
+    marcarDiscoActivo();}catch(e){}
+  // En pantalla completa no se repinta el diagnóstico (0.9): el
+  // texto está oculto y actualizarlo obligaba a recalcular la
+  // página, compitiendo con el audio. Se sigue contando igual.
+  if(document.body.classList.contains("completa"))return;
+  let caja=""; try{const r=$("emu").getBoundingClientRect();
+    caja=" vp="+innerWidth+"x"+innerHeight+" emu="+
+      Math.round(r.left)+","+Math.round(r.top)+" "+
+      Math.round(r.width)+"x"+Math.round(r.height);}catch(e){}
+  el.textContent="Diagnóstico temporal: frames="+frames+" fpsEmu="+fps+
+    " msCb="+(window.__msCb||0).toFixed(1)+
+    " estKb="+(window.__estadoGuardadoKb||0)+discos+
+    " (objetivo 50,1) audioCtx="+(ctx?ctx.sampleRate+"Hz "+ctx.state:"sin crear")+
+    " huecosAudio="+A.huecos+" maxHuecoMs="+A.maxHueco.toFixed(0)+caja+
+    " log="+window.__audLog.join(",");
+},2000);
+
+/* ---------- Emulador embebido (EmulatorJS + VICE) ---------- */
+// EJS_pathtodata apunta a data/ dentro del APK (ver README: licencias).
+let emuCargado=false;
+// opciones: {discoCompleto:bool, discos:[{nombre,datos}]}. Vía rápida
+// (defecto): PRG extraído del .d64. Disco completo: disco entero con
+// 1541 verdadera; si hay varios, zip con .m3u generado por la app.
+function a64de(buf){const bytes=new Uint8Array(buf);let bin="";
+  for(let i=0;i<bytes.length;i+=32768)
+    bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));
+  return btoa(bin);}
+function pasarAFase2(estado){
+  const L=window.__lanzamiento; if(!L||L.fase!==1) return;
+  try{
+    sessionStorage.setItem("demoPendiente",JSON.stringify({
+      nombre:L.nombre,datos:a64de(L.datos),discoCompleto:true,fase:2,
+      discoInicial:L.discoInicial||0,
+      estado:estado?a64de(estado):null,
+      discos:L.discos.map(d=>({nombre:d.nombre,datos:a64de(d.datos)}))}));
+    $("estado").textContent="Cargada; pasando a 1541 real…";
+    location.reload();
+  }catch(e){ $("estado").textContent="No se pudo pasar a 1541 real: "+e.message; }
+}
+function vigilarFase1(){
+  const desde=Date.now(); let sonando=0;
+  const t=setInterval(()=>{
+    const A=window.__aud, ahora=Date.now();
+    let frames=null;
+    try{frames=window.EJS_emulator.gameManager.getFrameNum();}catch(e){}
+    const musica=A.rms>0.02&&(ahora-A.rmsT)<1500&&frames>300;
+    sonando=musica?sonando+1:0;
+    if(sonando>=3){ clearInterval(t);
+      let estado=null;
+      try{estado=window.EJS_emulator.gameManager.getState();}catch(e){}
+      pasarAFase2(estado&&estado.buffer?estado.buffer:estado);
+    }else if(ahora-desde>30000){ clearInterval(t); pasarAFase2(null); }
+  },500);
+}
+function cargarEstadoAlArrancar(estado,discoInicial){
+  // 0.29: cargar el estado con frames>5 era demasiado pronto en
+  // multidisco (medido en el móvil de pruebas con Edge of Disgrace: la fase 2
+  // quedaba en BASIC con LOAD"*",8,1 del disco _0; el autostart
+  // pisaba el estado y el disco insertado volvía al primero).
+  // Ahora se espera a que el núcleo esté asentado, se carga el
+  // estado, se inserta el disco principal y se repite una vez a
+  // los 2,5 s por si el autostart aún estaba en curso.
+  let intentos=0, cargas=0, ultimaCarga=0;
+  const t=setInterval(()=>{
+    intentos++;
+    let frames=null;
+    try{frames=window.EJS_emulator.gameManager.getFrameNum();}catch(e){}
+    if(frames!=null&&frames>150&&Date.now()-ultimaCarga>=2500){
+      ultimaCarga=Date.now();
+      try{const gm=window.EJS_emulator.gameManager;
+        gm.loadState(new Uint8Array(estado));
+        // Fase 2 multidisco: el estado viene de cargar con traps
+        // desde el disco principal; dejar ese disco insertado.
+        if(discoInicial) try{gm.setCurrentDisk(discoInicial);}catch(e){}
+        marcarDiscoActivo();
+        $("estado").textContent="1541 real activa (estado de la carga rápida).";}
+      catch(e){ $("estado").textContent="Estado no cargado: "+e.message; }
+      if(++cargas>=2) clearInterval(t);
+    }else if(intentos>80) clearInterval(t);
+  },500);
+}
+/* ---------- Estado preguardado (0.33) ----------
+   La primera carga con 1541 real va a tiempo real porque el
+   núcleo WASM satura la CPU del móvil modesto (renderer 117-192% +
+   app ~60% medidos en el móvil de pruebas): warp/FF/drivers nulos no rompen
+   el cap de ~50 fps. Para que los siguientes lanzamientos sean
+   instantáneos, al sonar la demo en fase 2 se guarda su estado
+   en IndexedDB (origen estable desde que el mini-servidor usa
+   puerto fijo) y al relanzar se carga ese estado con su disco. */
+function claveEstado(nombre,discos){
+  let h=0x811c9dc5;
+  const mezcla=b=>{h^=b;h=Math.imul(h,0x01000193)>>>0;};
+  for(const c of nombre) mezcla(c.charCodeAt(0)&255);
+  for(const d of discos||[]){
+    for(const c of d.nombre) mezcla(c.charCodeAt(0)&255);
+    const v=new Uint8Array(d.datos);
+    mezcla(v.length&255); mezcla((v.length>>8)&255);
+    for(let i=0;i<v.length;i+=4096) mezcla(v[i]);
+  }
+  return "estado-"+h.toString(16);
+}
+function idbEstados(){
+  return new Promise((res,rej)=>{
+    const rq=indexedDB.open("explorador-csdb",1);
+    rq.onupgradeneeded=()=>rq.result.createObjectStore("estados");
+    rq.onsuccess=()=>res(rq.result);
+    rq.onerror=()=>rej(rq.error);
+  });
+}
+async function leerEstadoCache(clave){
+  try{const db=await idbEstados();
+    return await new Promise(res=>{
+      const rq=db.transaction("estados").objectStore("estados").get(clave);
+      rq.onsuccess=()=>res(rq.result||null);
+      rq.onerror=()=>res(null);});
+  }catch(e){ return null; }
+}
+async function guardarEstadoCache(clave,estado,disco){
+  try{const db=await idbEstados();
+    await new Promise(res=>{
+      const tx=db.transaction("estados","readwrite");
+      tx.objectStore("estados").put(
+        {estado,disco,fecha:Date.now()},clave);
+      tx.oncomplete=res; tx.onerror=res;});
+  }catch(e){}
+}
+function vigilarGuardadoEstado(){
+  const L=window.__lanzamiento;
+  if(!L||!L.discoCompleto||L.fase!==2) return;
+  const clave=claveEstado(L.nombre,L.discos);
+  let sonando=0, ultimoGuardado=0;
+  const t=setInterval(()=>{
+    if(window.__lanzamiento!==L){ clearInterval(t); return; }
+    const A=window.__aud, ahora=Date.now();
+    let frames=null, disco=0;
+    try{const gm=window.EJS_emulator.gameManager;
+      frames=gm.getFrameNum(); disco=gm.getCurrentDisk();}catch(e){}
+    const musica=A.rms>0.02&&(ahora-A.rmsT)<1500&&frames>600;
+    sonando=musica?sonando+1:0;
+    if(sonando>=3&&ahora-ultimoGuardado>30000){
+      ultimoGuardado=ahora;
+      try{const est=window.EJS_emulator.gameManager.getState();
+        const buf=est&&est.buffer?est.buffer:est;
+        if(buf) guardarEstadoCache(clave,buf,disco).then(()=>{
+          window.__estadoGuardadoKb=Math.round(buf.byteLength/1024);});
+      }catch(e){}
+    }
+  },1000);
+}
+function lanzarEnEmulador(nombre,datos,opciones={}){
+  // Emulador nativo (0.37): el núcleo vice_x64 arm64 sustituye al
+  // WASM, que con 1541 real saturaba la CPU del móvil de pruebas. La demo ya
+  // descargada/descomprimida se pasa al puente AndroidNativo, que
+  // escribe los ficheros y abre la pantalla del emulador con
+  // botones de disco, teclado y pantalla completa.
+  if(window.AndroidNativo){
+    let nombreFinal=nombre, datosFinal=datos;
+    if(!opciones.discoCompleto&&nombre.toLowerCase().endsWith(".d64")){
+      const prg=prgDeD64(datos);
+      if(prg){ nombreFinal=nombre.replace(/\.d64$/i,".prg"); datosFinal=prg; }
+    }
+    AndroidNativo.lanzar(JSON.stringify({
+      nombre:nombreFinal, datos:a64de(datosFinal),
+      discoCompleto:!!opciones.discoCompleto,
+      discos:(opciones.discos||[]).map(d=>
+        ({nombre:d.nombre,datos:a64de(d.datos)}))}));
+    $("estado").textContent="Lanzando "+nombreFinal+" en VICE nativo"+
+      (opciones.discoCompleto?" (disco completo, 1541 real)":"")+"…";
+    return;
+  }
+  // Relanzamiento instantáneo: si hay estado preguardado de esta
+  // demo en disco completo, entrar directo en fase 2 con él.
+  if(opciones.discoCompleto&&!opciones.estado&&!opciones._cache){
+    const clave=claveEstado(nombre,opciones.discos||[]);
+    leerEstadoCache(clave).then(cache=>{
+      if(cache&&cache.estado)
+        lanzarEnEmulador(nombre,datos,{...opciones,_cache:true,
+          fase:2,estado:cache.estado,discoInicial:cache.disco||0});
+      else
+        lanzarEnEmulador(nombre,datos,{...opciones,_cache:true});
+    });
+    return;
+  }
+  const discoCompleto=!!opciones.discoCompleto;
+  const discos=opciones.discos||[];
+  // Híbrido disco (0.26): fase 1 carga con traps (segundos) y al
+  // sonar la música se pasa el estado a fase 2 con 1541 real,
+  // porque el warp/FF del frontend no acelera en esta build
+  // (medido ~45 fps con FF ilimitado, audio_sync off, turbo rAF).
+  // Multidisco directo a fase 2 (0.31): la fase 1 con traps queda
+  // en negro también desde el disco principal (medido en Edge of
+  // Disgrace, 0.28/0.29) y desperdiciaba 30 s.
+  const fase=discoCompleto?(opciones.fase||(discos.length>1?2:1)):0;
+  // Multidisco híbrido (0.28): la fase 1 con traps desde el disco
+  // de arranque no suena (su cargador propio exige 1541 real y la
+  // carga inicial tardaba ~2 min). Se arranca la fase 1 desde el
+  // disco principal (el segundo si el primero es de arranque,
+  // p. ej. _0 en Edge of Disgrace y principal _1a): su primer
+  // fichero carga con traps en segundos y al sonar se pasa el
+  // estado a fase 2 con todos los discos y 1541 real.
+  const discoInicial=opciones.discoInicial!=null?opciones.discoInicial:
+    (discos.length>1&&/(_0|boot|start|intro)/i.test(discos[0].nombre)?1:0);
+  window.__lanzamiento={nombre,datos,discos,discoCompleto,fase,
+    discoInicial,estado:opciones.estado||null};
+  if(discoCompleto&&discos.length>1){
+    // Nombres únicos y seguros dentro del zip; la .m3u los lista en
+    // el orden ya calculado (disco 1 primero).
+    const usados=new Set(), entradas=[], lineas=[];
+    // En fase 1 la .m3u empieza por el disco principal para que
+    // el autostart con traps cargue de él; en fase 2, orden real.
+    const orden=fase===1&&discoInicial?
+      discos.map((d,i)=>i).sort((a,b)=>
+        (a===discoInicial?-1:0)-(b===discoInicial?-1:0)):
+      discos.map((d,i)=>i);
+    orden.forEach(i=>{const d=discos[i];
+      let n=d.nombre.split("/").pop().replace(/[^A-Za-z0-9._-]/g,"_");
+      if(!n||usados.has(n.toLowerCase()))
+        n="disco"+(i+1)+n.slice(n.lastIndexOf("."));
+      usados.add(n.toLowerCase()); lineas.push(n);
+      entradas.push({nombre:n,datos:d.datos});
+    });
+    const lista=new TextEncoder().encode(lineas.join("\n")+"\n");
+    datos=crearZip([{nombre:"lista.m3u",datos:lista.buffer},...entradas]);
+    nombre=nombre.replace(/\.[^.]+$/,"")+".m3u";
+  }else if(!discoCompleto&&nombre.toLowerCase().endsWith(".d64")){
+    const prg=prgDeD64(datos);
+    if(prg){ nombre=nombre.replace(/\.d64$/i,".prg"); datos=prg; }
+  }
+  // Botones de disco solo en fase 2: en fase 1 la .m3u va rotada
+  // y los índices no coincidirían; la fase 1 dura segundos.
+  pintarBotonesDisco(discoCompleto&&fase===2?discos.length:0,
+    discoCompleto?discos.map(d=>d.nombre):[]);
+  // Latencia en disco (0.9): 1024 ms dejaba huecos en pantalla
+  // completa con multidisco (medido +19 en ~48 s); se prueba 2048
+  // para absorber los picos de la 1541 y la composición grande.
+  window.__discoCompleto=discoCompleto;
+  // Latencia en disco 4096 ms (0.33): absorber los picos de CPU
+  // en cargas de parte, donde se concentraban los huecos.
+  window.__cfgAudio=cfgAudio(discoCompleto?4096:256);
+  const url=URL.createObjectURL(new Blob([datos]));
+  $("emu").innerHTML='<div id="juego"></div>';
+  window.EJS_player="#juego"; window.EJS_core="vice_x64";
+  window.EJS_gameUrl=url; window.EJS_gameName=nombre;
+  // Datos del emulador en los assets del APK: emular no necesita red.
+  window.EJS_pathtodata="data/";
+  window.EJS_startOnLoaded=true;
+  // Sin ajustes guardados: los valores por defecto (controles
+  // ocultos, núcleo ligero) mandan en cada lanzamiento.
+  window.EJS_disableLocalStorage=true; window.EJS_language="es-ES";
+  // Sin emulación verdadera de 1541 y con warp al autocargar: los .d64
+  // arrancan en segundos en vez de minutos (a cambio, algún cargador
+  // exótico de disco puede fallar; en escritorio/MiSTer va el de verdad).
+  window.EJS_defaultOptions={
+    // Controles táctiles ocultos por defecto (petición de el usuario,
+    // 2026-12-30); se pueden activar en el menú de EmulatorJS.
+    "virtual-gamepad":"disabled",
+    // Entrada directa de teclado al núcleo (0.6): sin esto, EmulatorJS
+    // trata las teclas como mando y el teclado C64 en pantalla no
+    // llegaría a la demo. El informe del núcleo vice_x64 no declara
+    // useKeyboard, así que hay que pedirlo aquí y reforzarlo al
+    // arrancar con setKeyboardEnabled (ver activarTecladoNucleo).
+    "keyboardInput":"enabled",
+    // Paso directo del teclado físico al núcleo VICE (0.6): sin esta
+    // opción del núcleo, las pulsaciones no llegan a la demo aunque
+    // EmulatorJS las reenvíe (medido en el móvil de pruebas: SPACE sin efecto).
+    "vice_physical_keyboard_pass_through":"enabled",
+    // Rendimiento en gama baja: sin rewind ni shaders.
+    "rewindEnabled":"disabled", "shader":"disabled", "vsync":"disabled",
+    // Carga rápida desde el arranque en disco (0.15): activar el
+    // FF tras arrancar no aceleraba (medido ~45 fps); en la 0.4
+    // funcionaba desde EJS_defaultOptions. Se apaga solo al sonar
+    // la música (ver ponerRapida/armarRapida).
+    
+    // Vía rápida sin 1541 verdadera; disco completo con ella (0.7).
+    // Warp al autocargar en ambos: el disco arranca en segundos.
+    "vice_drive_true_emulation":fase===2?"enabled":"disabled",
+    // Warp de carga (0.12): «enabled» solo warpea si no hay salida
+    // de audio y en la práctica la carga con 1541 real tardaba
+    // ~2 min (Edge of Disgrace). «disk_mute» warpea en todo acceso
+    // a disco silenciando, autostart en modo warp y warp boost
+    // (FastSID mientras warpea) para que cargue en segundos.
+    "vice_autoloadwarp":fase===2?"disk_mute":"enabled",
+    // Fase 2 con estado (0.29): sin autostart, o el LOAD"*",8,1
+    // automático pisa el estado cargado de la fase 1.
+    "vice_autostart":(fase===2&&opciones.estado)?"disabled":"warp",
+    "vice_warp_boost":"enabled",
+    // Sonido ligero: FastSID en vez de ReSID (mucho más barato de
+    // emular; algo menos fiel) y muestreo a 44100 Hz, la tasa nativa de salida del móvil de pruebas (medida: 44100 Hz; el núcleo por defecto genera a 48000 y el remuestreo puede arrastrar el tempo).
+    // En disco completo la 1541 verdadera ya gasta CPU: FastSID
+    // ahí (medido: con ReSID caía a ~45 fps con huecos crecientes);
+    // vía rápida con ReSID fiel.
+    "vice_sid_engine":discoCompleto?"FastSID":VAR.sid,
+    "vice_resid_sampling":"fast",
+    // Variante «barato» (0.30): sin bordes y muestreo bajo en disco.
+    "vice_borders":(discoCompleto&&window.__variante==="barato")?"none":"full",
+    "vice_sound_sample_rate":String(
+      (discoCompleto&&window.__variante==="barato")?22050:VAR.tasa),
+    "vice_drive_sound_emulation":"disabled"};
+  if(!emuCargado){ // el loader se inyecta una sola vez por página
+    emuCargado=true;
+    const s=document.createElement("script");
+    s.src=window.EJS_pathtodata+"loader.js"; document.body.appendChild(s);
+  }else{
+    // Cambiar de demo: EmulatorJS no se puede reiniciar en caliente
+    // con otro juego (la 0.4 ponía location.hash y no hacía nada).
+    // Se guarda la demo pendiente y se recarga la página; al volver
+    // se lanza sola (ver abajo). Ajustes se conservan.
+    try{
+      const a64=buf=>{const bytes=new Uint8Array(buf);let bin="";
+        for(let i=0;i<bytes.length;i+=32768)
+          bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));
+        return btoa(bin);};
+      // Conservar fase/estado/disco (0.33): sin esto el
+      // relanzamiento desde estado preguardado se perdía al
+      // recargar y volvía a cargar desde cero.
+      sessionStorage.setItem("demoPendiente",JSON.stringify({
+        nombre,datos:a64(datos),discoCompleto,fase,discoInicial,
+        estado:opciones.estado?a64(opciones.estado):null,
+        discos:discos.map(d=>({nombre:d.nombre,datos:a64(d.datos)}))}));
+      $("estado").textContent="Cambiando de demo…";
+      location.reload();
+    }catch(e){
+      $("estado").textContent="No se pudo cambiar de demo: "+e.message;
+    }
+    return;
+  }
+  if(fase===1) vigilarFase1();
+  // Carga rápida automática también al entrar en fase 2 (0.30):
+  // antes solo se armaba al cambiar de disco, así que la carga
+  // inicial con 1541 real iba a tiempo real sí o sí.
+  if(fase===2){ vigilarGuardadoEstado(); } /* 0.35: sin FF automático, ver arriba */
+  if(fase===2&&opciones.estado)
+    cargarEstadoAlArrancar(opciones.estado,discoInicial);
+  $("estado").textContent="Lanzando "+nombre+" en VICE"+
+    (discoCompleto?" (disco completo, 1541 real"+
+      (discos.length>1?", "+discos.length+" discos":"")+")":"")+"…";
+}
+// Descarga de CSDb: vía rápida = primer enlace interno; disco
+// completo = TODOS los internos (una multidisco puede traer un
+// fichero por disco), siempre con el ritmo prudente de pedirCsdb.
+// Los enlaces externos no se bajan solos, como en escritorio.
+async function descargarDeCsdb(todos){
+  if(!seleccionada?.descargas?.length)
+    throw new Error("sin enlaces de descarga (¿hay conexión?)");
+  const internos=[...new Set(seleccionada.descargas
+    .filter(u=>u.includes("getinternalfile.php")))];
+  const enlaces=todos?(internos.length?internos:[seleccionada.descargas[0]])
+                     :[internos[0]||seleccionada.descargas[0]];
+  const ficheros=[];
+  for(const enlace of enlaces){
+    $("estado").textContent="Descargando "+enlace.split("/").pop()+"…";
+    const datos=await (await pedirCsdb(
+      enlace.replace("http://","https://"))).arrayBuffer();
+    ficheros.push(...await descomprimir(enlace.split("/").pop(),datos));
+    // 0.29: muchas fichas traen el mismo paquete dos veces (p. ej.
+    // EdgeOfDisgrace.zip y Edge_Of_Disgrace.zip); si el primero ya
+    // trae 2+ discos, no bajar el resto: ahorra segundos y
+    // peticiones a CSDb.
+    if(todos&&discosDe(ficheros).length>=2) break;
+  }
+  return ficheros;
+}
+$("lanzar").onclick=async()=>{
+  try{
+    if(ficheroLocal){
+      const discosLocales=discosDe(ficherosLocales);
+      if(discosLocales.length)
+        lanzarEnEmulador(discosLocales[0].nombre,discosLocales[0].datos,
+          {discoCompleto:true,discos:discosLocales});
+      else lanzarEnEmulador(ficheroLocal.nombre,ficheroLocal.datos);
+      return;
+    }
+    if(!seleccionada) return;
+    // Lanzamiento inteligente (0.42): el botón principal descarga
+    // el paquete entero y, si trae disco(s), lanza en disco
+    // completo con 1541 real. Antes la vía rápida extraía el
+    // primer PRG del primer disco y las demos de disco (Edge of
+    // Disgrace desde su disco _0 de nota, Vicious Sid) quedaban
+    // en negro y en silencio en uso real (el usuario, 2026-12-31).
+    // Con warp nativo el disco completo carga en segundos, así
+    // que no hay motivo para la vía rápida si hay disco.
+    const ficheros=await descargarDeCsdb(true);
+    const discos=discosDe(ficheros);
+    if(discos.length){
+      lanzarEnEmulador(discos[0].nombre,discos[0].datos,
+        {discoCompleto:true,discos});
+      return;
+    }
+    const p=principal(ficheros);
+    if(!p) throw new Error("no trae fichero lanzable (.prg/.d64/.crt/.tap)");
+    lanzarEnEmulador(p.nombre,p.datos);
+  }catch(e){ $("estado").textContent="No se pudo lanzar: "+e.message; }
+};
+$("lanzarDisco").onclick=async()=>{
+  try{
+    const ficheros=ficheroLocal?ficherosLocales:await descargarDeCsdb(true);
+    const discos=discosDe(ficheros);
+    if(!discos.length)
+      throw new Error("esta demo no trae disco (.d64/.d81/.g64); usa la vía rápida");
+    lanzarEnEmulador(discos[0].nombre,discos[0].datos,
+      {discoCompleto:true,discos});
+  }catch(e){ $("estado").textContent="No se pudo lanzar el disco: "+e.message; }
+};
+$("fichero").onchange=async e=>{
+  if(!e.target.files.length) return;
+  try{
+    const ficheros=[];
+    for(const f of e.target.files)
+      ficheros.push(...await descomprimir(f.name,await f.arrayBuffer()));
+    const p=principal(ficheros);
+    if(!p) throw new Error("no trae fichero lanzable (.prg/.d64/.crt/.tap)");
+    ficheroLocal=p; ficherosLocales=ficheros; seleccionada=null;
+    const discos=discosDe(ficheros);
+    $("fNombre").textContent=p.nombre;
+    $("fMeta").textContent="Demo local"+(discos.length>1?
+      " · "+discos.length+" discos (usa «Disco completo»)":"");
+    $("lanzar").disabled=false;
+    $("lanzarDisco").disabled=!discos.length;
+    $("lanzarDisco").classList.toggle("recomendado",discos.length>1);
+    if(discos.length)
+      lanzarEnEmulador(discos[0].nombre,discos[0].datos,
+        {discoCompleto:true,discos});
+    else lanzarEnEmulador(p.nombre,p.datos);
+  }catch(err){ $("estado").textContent="No se pudo abrir: "+err.message; }
+};
+$("btnRapida").onclick=()=>ponerRapida(!window.__ff.activo,true);
+restaurarEstado();
+/* Demo pendiente tras recargar por cambio de demo: lanzarla sola. */
+try{
+  const pend=sessionStorage.getItem("demoPendiente");
+  if(pend){
+    sessionStorage.removeItem("demoPendiente");
+    const pendObj=JSON.parse(pend);
+    const de64=t=>{const bin=atob(t),bytes=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+      return bytes.buffer;};
+    $("fNombre").textContent=pendObj.nombre;
+    $("fMeta").textContent="Demo lanzada tras cambiar de demo";
+    lanzarEnEmulador(pendObj.nombre,de64(pendObj.datos),{
+      discoCompleto:!!pendObj.discoCompleto, fase:pendObj.fase||1,
+      discoInicial:pendObj.discoInicial||0,
+      estado:pendObj.estado?de64(pendObj.estado):null,
+      discos:(pendObj.discos||[]).map(d=>
+        ({nombre:d.nombre,datos:de64(d.datos)}))});
+    document.getElementById("emu").scrollIntoView();
+  }
+}catch(e){}
+
+/* ---------- Teclado C64 en pantalla (0.6) ---------- */
+// Las pulsaciones se envían como eventos KeyboardEvent sintéticos al
+// canvas del emulador (con burbujeo, para que los reciba el oyente
+// del núcleo Emscripten/RetroArch), con key/code/keyCode coherentes.
+// Mapeo de especiales según VICE 3.x (mapa simbólico): RUN/STOP=Esc,
+// RESTORE=PageUp, CTRL=Control izquierdo, C= (Commodore)=Tab,
+// CLR/HOME=Home, INST/DEL=Backspace, cursores=flechas del PC
+// (arriba/izquierda = SHIFT+abajo/derecha, como en el C64 real).
+// SHIFT, CTRL y C= son conmutables: un toque las deja pulsadas
+// (para SHIFT+RUN/STOP, CTRL+1, C=+1...) y otro las suelta.
+function activarTecladoNucleo(){
+  // Repetido a propósito: si se llama antes de que RetroArch acabe
+  // de arrancar, la orden se pierde; y el menú de ajustes de
+  // EmulatorJS pone keyboardInput a "disabled" por defecto (el
+  // informe del núcleo vice_x64 no declara useKeyboard), así que
+  // también hay que corregir allSettings para que keyChange no
+  // trate las teclas como mando.
+  try{
+    const emu=window.EJS_emulator; if(!emu) return;
+    if(emu.allSettings) emu.allSettings.keyboardInput="enabled";
+    const gm=emu.gameManager;
+    if(gm&&gm.setKeyboardEnabled) gm.setKeyboardEnabled(true);
+  }catch(e){}
+}
+setInterval(activarTecladoNucleo,1000);
+
+const modificadores={Shift:false,Control:false,Tab:false};
+// Vía RetroPad de reserva (0.6): el núcleo VICE mapea botones del
+// mando a teclas (A=SPACE, X=RETURN, Y=RUN/STOP, L=F1, cruceta=
+// cursores). Si la vía de teclado directo no llega al núcleo en
+// alguna build, estas teclas clave entran igualmente por
+// simulateInput, que es la vía que usan los controles táctiles.
+const PAD_DE={Space:8,Enter:9,Escape:1,F1:10,
+  ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7};
+const pulsadaEn={};
+function enviarTecla(tipo,def){
+  // Pulsación mínima de 200 ms: un toque muy corto puede caer entre
+  // dos barridos de teclado del C64 y perderse (medido en el móvil de pruebas:
+  // toques rápidos de SPACE sin efecto en «Rambo Music Selector»).
+  if(tipo==="keydown"&&!def.repeat) pulsadaEn[def.code]=Date.now();
+  if(tipo==="keyup"&&pulsadaEn[def.code]){
+    const falta=200-(Date.now()-pulsadaEn[def.code]);
+    if(falta>0){ setTimeout(()=>enviarTecla("keyup",def),falta); return; }
+    delete pulsadaEn[def.code];
+  }
+  const lienzo=document.querySelector("#emu canvas")||$("emu");
+  const ev=new KeyboardEvent(tipo,{key:def.key,code:def.code,
+    bubbles:true,cancelable:true,repeat:!!def.repeat,
+    shiftKey:modificadores.Shift,ctrlKey:modificadores.Control});
+  // keyCode/which no se pueden fijar en el constructor en todos los
+  // navegadores; el oyente de RetroArch los usa, así que se fuerzan.
+  Object.defineProperty(ev,"keyCode",{value:def.keyCode});
+  Object.defineProperty(ev,"which",{value:def.keyCode});
+  lienzo.dispatchEvent(ev);
+  // Reserva RetroPad para las teclas que el núcleo mapea a botones.
+  const pad=PAD_DE[def.code];
+  if(pad!=null&&!def.repeat){
+    try{
+      const gm=window.EJS_emulator&&window.EJS_emulator.gameManager;
+      if(gm&&gm.simulateInput)
+        gm.simulateInput(0,pad,tipo==="keydown"?1:0);
+    }catch(e){}
+  }
+  // El toque también sirve para desbloquear el audio si aún no suena.
+  for(const c of window.__ctxAudio||[]) if(c.state==="suspended") c.resume();
+}
+// Definición compacta de teclas: [etiqueta, code, key, keyCode, sub, clase]
+const TECLAS=[
+ [["F1","F1","F1",112,"F2"],["F3","F3","F3",114,"F4"],
+  ["F5","F5","F5",116,"F6"],["F7","F7","F7",118,"F8"],
+  ["RESTORE","PageUp","PageUp",33,"","ancha"],
+  ["CLR/HOME","Home","Home",36,"CLR","ancha"],
+  ["INST/DEL","Backspace","Backspace",8,"INST","ancha"]],
+ [["←","Backquote","`",192],["1","Digit1","1",49,"!"],["2","Digit2","2",50,'"'],
+  ["3","Digit3","3",51,"#"],["4","Digit4","4",52,"$"],["5","Digit5","5",53,"%"],
+  ["6","Digit6","6",54,"&"],["7","Digit7","7",55,"'"],["8","Digit8","8",56,"("],
+  ["9","Digit9","9",57,")"],["0","Digit0","0",48],["+","Equal","=",187],
+  ["-","Minus","-",189],["£","Backslash","\\",220],["↑","ArrowUp","ArrowUp",38,"π"]],
+ [["CTRL","ControlLeft","Control",17,"","ancha"],
+  ...[..."QWERTYUIOP"].map(c=>[c,"Key"+c,c.toLowerCase(),c.charCodeAt(0)]),
+  ["@","BracketLeft","[",219],["*","BracketRight","]",221]],
+ [["RUN/","Escape","Escape",27,"STOP","ancha"],
+  ...[..."ASDFGHJKL"].map(c=>[c,"Key"+c,c.toLowerCase(),c.charCodeAt(0)]),
+  [":","Semicolon",";",186,"["],[";","Quote","'",222,"]"],
+  ["=","Equal","=",187],["RETURN","Enter","Enter",13,"","ancha"]],
+ [["C=","Tab","Tab",9,"","ancha"],
+  ["SHIFT","ShiftLeft","Shift",16,"","ancha"],
+  ...[..."ZXCVBNM"].map(c=>[c,"Key"+c,c.toLowerCase(),c.charCodeAt(0)]),
+  [",","Comma",",",188,"<"],[".","Period",".",190,">"],
+  ["/","Slash","/",191,"?"]],
+ [["←","ArrowLeft","ArrowLeft",37,"","ancha"],
+  ["↑","ArrowUp","ArrowUp",38,"","ancha"],
+  ["SPACE","Space"," ",32,"","espacio"],
+  ["↓","ArrowDown","ArrowDown",40,"","ancha"],
+  ["→","ArrowRight","ArrowRight",39,"","ancha"]],
+];
+const MODIFICADOR_DE={ShiftLeft:"Shift",ControlLeft:"Control",Tab:"Tab"};
+function construirTeclado(){
+  const cont=$("teclado"); cont.innerHTML="";
+  for(const fila of TECLAS){
+    const div=document.createElement("div"); div.className="fila-teclas";
+    for(const [etiqueta,code,key,keyCode,sub,clase] of fila){
+      const b=document.createElement("button");
+      b.type="button"; b.className="tecla"+(clase?" "+clase:"");
+      b.innerHTML=etiqueta+(sub?"<small>"+sub+"</small>":"");
+      b.setAttribute("aria-label","Tecla "+etiqueta);
+      const def={code,key,keyCode};
+      const mod=MODIFICADOR_DE[code];
+      if(mod){ // conmutable: toque = pulsar/soltar y quedarse
+        b.addEventListener("pointerdown",e=>{
+          e.preventDefault(); activarTecladoNucleo();
+          modificadores[mod]=!modificadores[mod];
+          b.classList.toggle("activa",modificadores[mod]);
+          enviarTecla(modificadores[mod]?"keydown":"keyup",def);
+        });
+      }else{ // momentánea, con repetición si se mantiene
+        let repeticion=null,espera=null;
+        const soltar=()=>{
+          b.classList.remove("activa");
+          clearTimeout(espera); clearInterval(repeticion);
+          espera=repeticion=null;
+          enviarTecla("keyup",def);
+        };
+        b.addEventListener("pointerdown",e=>{
+          e.preventDefault(); activarTecladoNucleo();
+          b.classList.add("activa");
+          enviarTecla("keydown",def);
+          espera=setTimeout(()=>{
+            repeticion=setInterval(()=>
+              enviarTecla("keydown",{...def,repeat:true}),90);
+          },450);
+        });
+        b.addEventListener("pointerup",soltar);
+        b.addEventListener("pointercancel",soltar);
+        b.addEventListener("pointerleave",()=>{if(espera||repeticion)soltar();});
+        b.addEventListener("contextmenu",e=>e.preventDefault());
+      }
+      div.appendChild(b);
+    }
+    cont.appendChild(div);
+  }
+}
+construirTeclado();
+/* Pantalla completa del emulador: entra/sale con el mismo botón
+   (queda visible dentro, porque va en la caja que se amplía) y
+   también con el botón atrás de Android (lo gestiona la app). */
+/* Ajuste fino de pantalla completa (0.10): en el móvil de pruebas el viewport
+   CSS en apaisado no coincide con la pantalla visible (la barra de
+   navegación deja una franja a un lado aunque esté oculta), así que
+   centrar con vw/dvh descentraba el marco (medido en captura:
+   márgenes 410/253 px). Se dimensiona la caja con visualViewport,
+   que sí es la zona visible, y la demo se centra dentro en píxeles
+   explícitos 4:3 al 88% (menos composición, menos petardeo). */
+function ajustarCompleta(){
+  const caja=$("emuCaja"), emu=$("emu");
+  if(!document.body.classList.contains("completa")){
+    caja.style.left=caja.style.top=caja.style.width=caja.style.height="";
+    emu.style.width=emu.style.height=""; return;
+  }
+  const vv=window.visualViewport;
+  const ancho=vv?vv.width:innerWidth, alto=vv?vv.height:innerHeight;
+  caja.style.left=(vv?vv.offsetLeft:0)+"px";
+  caja.style.top=(vv?vv.offsetTop:0)+"px";
+  caja.style.width=ancho+"px"; caja.style.height=alto+"px";
+  const h=Math.min(alto*0.88,ancho*0.88*0.75), w=h*4/3;
+  emu.style.width=w+"px"; emu.style.height=h+"px";
+}
+addEventListener("resize",ajustarCompleta);
+if(window.visualViewport)visualViewport.addEventListener("resize",ajustarCompleta);
+function ponerCompleta(dentro){
+  document.body.classList.toggle("completa",dentro);
+  $("btnCompleta").textContent=dentro?"✕":"⛶";
+  $("btnCompleta").setAttribute("aria-label",
+    dentro?"Salir de pantalla completa":"Pantalla completa");
+  // Puente nativo: inmersivo apaisado en Android. Sin puente
+  // (navegador de escritorio) se intenta la Fullscreen API.
+  if(window.AndroidCompleta&&window.AndroidCompleta.alternar){
+    window.AndroidCompleta.alternar(dentro);
+  }else if(dentro&&$("emuCaja").requestFullscreen){
+    $("emuCaja").requestFullscreen().catch(()=>{});
+  }else if(!dentro&&document.fullscreenElement){
+    document.exitFullscreen().catch(()=>{});
+  }
+  // EmulatorJS recalcula el canvas al oír resize; al girar la
+  // pantalla y esconderse las barras tarda un poco, así que se
+  // avisa varias veces (0.8: el último aviso, ya recolocado el
+  // viewport, evita que el canvas quede con el tamaño de antes
+  // del giro y recorte el borde superior).
+  for(const t of [80,450,1200,2500])
+    setTimeout(()=>{ajustarCompleta();
+      window.dispatchEvent(new Event("resize"));},t);
+}
+window.salirCompleta=()=>ponerCompleta(false); // botón atrás Android
+$("btnCompleta").onclick=()=>
+  ponerCompleta(!document.body.classList.contains("completa"));
+$("btnTeclado").onclick=()=>{
+  const abierto=$("teclado").classList.toggle("abierto");
+  $("btnTeclado").setAttribute("aria-expanded",abierto);
+  $("btnTeclado").textContent=abierto?"⌨ Ocultar teclado":"⌨ Teclado";
+  if(abierto) $("emu").scrollIntoView({block:"start"});
+};
+/* Gancho de autoprueba: ?prueba=1 lanza un .prg BASIC generado al vuelo
+   (10 PRINT "HOLA"...) para verificar el emulador sin red ni ficheros. */
+if(new URLSearchParams(location.search).has("prueba")){
+  const bas=[0x01,0x08,0x0b,0x08,0x0a,0x00,0x99,0x20,0x22,0x48,0x4f,0x4c,0x41,0x20,
+             0x43,0x53,0x44,0x42,0x22,0x00,0x00,0x00];
+  lanzarEnEmulador("prueba.prg",new Uint8Array(bas).buffer);
+}
+</script>
+</body>
+</html>
