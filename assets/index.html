@@ -125,6 +125,20 @@
   button.tecla:focus{outline:none}
   button.tecla.espacio{flex:5 1 0;font-size:.95rem}
   button.tecla.activa{background:var(--acento);border-color:#fff}
+  /* Android TV (0.46): foco de mando inconfundible a distancia,
+     letra mayor y lista/ficha siempre en dos columnas apaisadas. */
+  html.tv{font-size:10px} /* fuente de la app a la mitad en TV (el usuario) */
+  html.tv main{max-width:none;grid-template-columns:1fr 1fr;padding:1rem}
+  html.tv #lista{max-height:62vh}
+  html.tv #lista li{padding:.8rem .6rem}
+  html.tv :focus{outline:4px solid #00e676!important;outline-offset:2px;
+    background:var(--sel)!important;color:var(--texto)!important}
+  html.tv button:focus{background:var(--acento)!important;color:#fff!important}
+  html.tv input,html.tv select,html.tv button{min-height:30px}
+  /* Previsualización TV: visible al enfocar/seleccionar sin empujar
+     el botón de lanzamiento fuera de pantalla. */
+  html.tv #captura{max-height:36vh;width:auto;max-width:100%;
+    margin:0 auto;object-fit:contain}
 </style>
 </head>
 <body>
@@ -191,6 +205,9 @@ const $=id=>document.getElementById(id);
 if(window.AndroidNativo){
   const legado=$("legadoWeb"); if(legado) legado.style.display="none";
 }
+// Android TV: la app nativa añade ?tv=1; foco visible y mando.
+const ES_TV=new URLSearchParams(location.search).has("tv");
+if(ES_TV) document.documentElement.classList.add("tv");
 const TIPOS=["C64 Demo","C64 One-File Demo","C64 Basic Demo","C64 Fake Demo"];
 let demos=[], seleccionada=null, ficheroLocal=null; // {nombre, datos:ArrayBuffer}
 let ficherosLocales=[]; // todos los ficheros de la demo local (multidisco)
@@ -281,7 +298,26 @@ function pintarLista(){
     li.querySelector("b").textContent=d.nombre;
     li.querySelector("span").textContent=[d.grupo,d.fecha,d.tipo].filter(Boolean).join(" · ");
     if(seleccionada&&seleccionada.id===d.id) li.className="sel";
+    li.tabIndex=0;
     li.onclick=()=>seleccionar(d);
+    // OK/Enter del mando selecciona la demo enfocada.
+    li.onkeydown=e=>{
+      if(e.key==="Enter"||e.key===" "){e.preventDefault();seleccionar(d);}
+    };
+    li.onfocus=()=>{
+      li.scrollIntoView({block:"nearest"});
+      // En TV la previsualización se ve al pasar el foco por la
+      // demo, sin esperar a OK ni pedir la ficha a CSDb cada vez.
+      if(ES_TV){
+        const cap=$("captura");
+        cap.onload=()=>cap.style.display="block";
+        cap.onerror=()=>cap.style.display="none";
+        cap.src=`https://csdb.dk/gfx/releases/${Math.floor(d.id/1000)*1000}/${d.id}.png`;
+        $("fNombre").textContent=d.nombre;
+        $("fMeta").textContent=[d.grupo,d.fecha,d.tipo,"CSDb #"+d.id]
+          .filter(Boolean).join(" · ");
+      }
+    };
     ul.appendChild(li);
   }
 }
@@ -334,6 +370,10 @@ async function seleccionar(d){
   cap.onload=()=>cap.style.display="block"; cap.onerror=()=>cap.style.display="none";
   cap.src=`https://csdb.dk/gfx/releases/${Math.floor(d.id/1000)*1000}/${d.id}.png`;
   $("lanzar").disabled=false; $("lanzarDisco").disabled=false;
+  // En TV, tras OK en la lista el foco pasa a «Lanzar»: la flecha
+  // derecha desde la lista no cruzaba de columna en la WebView
+  // (medido en el Android TV), y así el flujo es OK + OK.
+  if(ES_TV) $("lanzar").focus();
   $("lanzarDisco").classList.remove("recomendado"); $("notaDisco").textContent="";
   try{ // Ficha XML vía puente nativo: créditos y enlaces internos de descarga.
     const xml=await (await pedirCsdb("https://csdb.dk/webservice/?type=release&id="+d.id)).text();
@@ -550,7 +590,7 @@ function prgDeD64(datos){
 }
 
 /* ---------- Ritmo y audio (arreglo 0.5) + diagnóstico temporal ---------- */
-// En el móvil modesto la sincronización de audio de RetroArch con la
+// En el móvil de pruebas la sincronización de audio de RetroArch con la
 // latencia por defecto (64 ms) frenaba el bucle a ~32 fps, y el
 // fast-forward de la 0.4 daba 50 fps pero con cientos de huecos de
 // audio (microcortes). La configuración buena, medida en el aparato
@@ -843,7 +883,7 @@ function cargarEstadoAlArrancar(estado,discoInicial){
 }
 /* ---------- Estado preguardado (0.33) ----------
    La primera carga con 1541 real va a tiempo real porque el
-   núcleo WASM satura la CPU del móvil modesto (renderer 117-192% +
+   núcleo WASM satura la CPU del procesador de pruebas (renderer 117-192% +
    app ~60% medidos en el móvil de pruebas): warp/FF/drivers nulos no rompen
    el cap de ~50 fps. Para que los siguientes lanzamientos sean
    instantáneos, al sonar la demo en fase 2 se guarda su estado
@@ -1187,6 +1227,67 @@ $("fichero").onchange=async e=>{
 };
 $("btnRapida").onclick=()=>ponerRapida(!window.__ff.activo,true);
 restaurarEstado();
+// En TV el foco inicial va a la primera demo restaurada o a
+// «Cargar mes»: sin táctil, algo debe estar enfocado siempre.
+if(ES_TV) setTimeout(()=>{
+  const primera=document.querySelector("#lista li");
+  (primera||$("cargar")).focus();
+},300);
+// Cruceta en TV: en campos de texto/select la flecha abajo quedaba
+// atrapada (cursor) y no se llegaba a la lista (medido en el
+// Android TV). Abajo/arriba mueven el foco entre controles y demos.
+// Mes en TV: el selector nativo no abre con OK en la WebView del
+// Android TV (medido); izquierda/derecha cambian el mes y OK carga.
+if(ES_TV){
+  $("mes").addEventListener("keydown",e=>{
+    if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+      e.preventDefault(); e.stopPropagation();
+      const [a,m]=$("mes").value.split("-").map(Number);
+      const salto=e.key==="ArrowRight"?1:-1;
+      const d=new Date(a,m-1+salto,1);
+      if(d.getFullYear()>=1982)
+        $("mes").value=d.getFullYear()+"-"+
+          String(d.getMonth()+1).padStart(2,"0");
+      guardarEstado();
+    }else if(e.key==="Enter"){e.preventDefault();e.stopPropagation();cargarMes();}
+  });
+  // Buscador: no abrir el teclado del sistema solo al pasar el foco;
+  // se abre con OK y se cierra al perder el foco.
+  // Botones de año solo en TV (arriba/abajo deben mover el foco).
+  for(const [txt,salto] of [["− año",-12],["+ año",12]]){
+    const b=document.createElement("button"); b.textContent=txt;
+    b.onclick=()=>{
+      const [a,m]=$("mes").value.split("-").map(Number);
+      const d=new Date(a,m-1+salto,1);
+      if(d.getFullYear()>=1982) $("mes").value=d.getFullYear()+"-"+
+        String(d.getMonth()+1).padStart(2,"0");
+      guardarEstado();
+    };
+    $("mes").after(b);
+  }
+  const buscar=$("buscar"); buscar.readOnly=true;
+  buscar.addEventListener("keydown",e=>{
+    if(e.key==="Enter"&&buscar.readOnly){
+      e.preventDefault(); buscar.readOnly=false; buscar.focus();
+    }
+  });
+  buscar.addEventListener("blur",()=>buscar.readOnly=true);
+}
+if(ES_TV) document.addEventListener("keydown",e=>{
+  if(e.key!=="ArrowDown"&&e.key!=="ArrowUp"&&e.key!=="ArrowLeft") return;
+  const activo=document.activeElement;
+  if(!activo||activo.tagName==="LI") return; // lista: navegación natural
+  if((e.key==="ArrowLeft")&&(activo.id==="lanzar"||activo.id==="lanzarDisco")){
+    const sel=document.querySelector("#lista li.sel")||document.querySelector("#lista li");
+    if(sel){e.preventDefault();sel.focus();} return;
+  }
+  const foc=[...document.querySelectorAll(
+    "button:not([disabled]),input,select,#lista li")]
+    .filter(el=>el.offsetParent!==null);
+  const i=foc.indexOf(activo); if(i<0) return;
+  const j=i+(e.key==="ArrowDown"?1:-1);
+  if(foc[j]){e.preventDefault();foc[j].focus();}
+});
 /* Demo pendiente tras recargar por cambio de demo: lanzarla sola. */
 try{
   const pend=sessionStorage.getItem("demoPendiente");

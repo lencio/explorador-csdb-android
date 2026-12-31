@@ -3,10 +3,10 @@
 # LencioAsimov, con la ayuda de Muse.
 #
 # Sin Gradle: aapt2 (recursos, manifiesto y assets), javac, d8,
-# zipalign y apksigner. Necesita un JDK 17+, el SDK de Android
-# (build-tools 35.0.1 y plataforma android-35) y el NDK, indicados
-# con JAVA_HOME, ANDROID_HOME y ANDROID_NDK_HOME. Antes hay que
-# descargar el núcleo con ./descargar-nucleo.sh (ver README).
+# zipalign y apksigner, como la app Consumos. Necesita un JDK 17+ y
+# el SDK de Android (build-tools y plataforma). Por defecto busca el
+# toolchain en ~/workspace/tools/android (el que se descargó para el
+# prototipo); se puede cambiar con JAVA_HOME y ANDROID_HOME.
 #
 # La clave de firma (explorador-release.jks + clave-firma.txt, 600)
 # se crea la primera vez y HAY QUE CONSERVARLA fuera de cualquier
@@ -15,20 +15,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-JAVA_HOME="${JAVA_HOME:?Indica JAVA_HOME (JDK 17+)}"
-SDK="${ANDROID_HOME:?Indica ANDROID_HOME (SDK de Android)}"
+JAVA_HOME="${JAVA_HOME:-$HOME/workspace/tools/android/jdk-21.0.13.1+2}"
+SDK="${ANDROID_HOME:-$HOME/workspace/tools/android/sdk}"
 export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 BUILD_TOOLS="$SDK/build-tools/35.0.1"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
-
-for nucleo in nativo/vice_x64_libretro_android.so \
-        nativo/v7a/vice_x64_libretro_android.so; do
-    if [ ! -e "$nucleo" ]; then
-        echo "Falta $nucleo; ejecuta antes ./descargar-nucleo.sh" >&2
-        exit 1
-    fi
-done
 
 for herramienta in "$BUILD_TOOLS/aapt2" "$BUILD_TOOLS/d8" \
         "$BUILD_TOOLS/zipalign" "$BUILD_TOOLS/apksigner" "$ANDROID_JAR" \
@@ -51,8 +43,8 @@ mkdir -p build/clases build/dex build/gen
     -A assets \
     --min-sdk-version 26 \
     --target-sdk-version 35 \
-    --version-code 45 \
-    --version-name 0.45 \
+    --version-code 55 \
+    --version-name 0.55 \
     build/recursos.zip
 
 echo "== 2. Código Java (javac) =="
@@ -74,10 +66,10 @@ echo "== 3b. Núcleo nativo arm64 (0.37) =="
 # Frontend JNI propio compilado con el NDK + núcleo vice_x64
 # oficial de libretro para arm64 (descargado del buildbot, ver
 # README: GPL/ROMs, APK solo sideload). Van en lib/arm64-v8a/.
-NDK="${ANDROID_NDK_HOME:?Indica ANDROID_NDK_HOME (NDK de Android)}"
+NDK="${ANDROID_NDK_HOME:-$HOME/workspace/tools/android/android-ndk-r27c}"
 CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
-# Van ambas ABIs: hay móviles con Android de 32 bits (armeabi-v7a)
-# incluso con procesador de 64 bits, medido en el móvil de pruebas.
+# Ojo: el móvil de pruebas móvil de pruebas lleva Android de 32 bits (armeabi-v7a,
+# medido 2026-12-31: abilist sin arm64), así que van ambas ABIs.
 mkdir -p build/lib/arm64-v8a build/lib/armeabi-v7a
 "$CLANG" -O2 -shared -fPIC -Wall -o build/lib/arm64-v8a/libfrontend.so \
     nativo/frontend.c -ldl -llog -lm

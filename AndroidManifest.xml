@@ -7,9 +7,18 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Android TV (0.46): aparece en el launcher Leanback del
+         Android TV y no exige pantalla táctil; required=false
+         mantiene el mismo APK instalable en móvil. -->
+    <uses-feature android:name="android.software.leanback"
+        android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen"
+        android:required="false" />
+
     <application
         android:label="Explorador CSDb"
         android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
         android:theme="@style/TemaExplorador"
         android:allowBackup="false"
         android:largeHeap="true"
@@ -22,6 +31,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
             <activity

@@ -12,7 +12,12 @@
 package es.lencioasimov.exploradorcsdb;
 
 import android.app.Activity;
+import android.app.UiModeManager;
+import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.graphics.drawable.StateListDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -26,6 +31,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -92,8 +98,12 @@ public class EmuActivity extends Activity {
     private android.widget.TextView ledDisco;
     private volatile boolean ledEncendido = false;
     private LinearLayout teclado;
+    private Button botonTeclado;
     private LinearLayout mandoVista;
     private boolean completa = false;
+    // Android TV (0.46): apaisado completo natural y mando.
+    private boolean esTv;
+    private int mascaraMandoRemoto = 0;
     private final List<Button> botonesDisco = new ArrayList<>();
     private String[] nombresDiscos = new String[0];
     private boolean discoCompleto = false;
@@ -176,7 +186,13 @@ public class EmuActivity extends Activity {
             setTurnScreenOn(true);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        UiModeManager ui = (UiModeManager) getSystemService(
+                Context.UI_MODE_SERVICE);
+        esTv = ui != null && ui.getCurrentModeType()
+                == Configuration.UI_MODE_TYPE_TELEVISION;
+        setRequestedOrientation(esTv
+                ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         discoCompleto = getIntent().getBooleanExtra("discoCompleto", false);
         nombresDiscos = getIntent().getStringArrayExtra("discos");
         if (nombresDiscos == null) nombresDiscos = new String[0];
@@ -204,7 +220,9 @@ public class EmuActivity extends Activity {
         LinearLayout barra = new LinearLayout(this);
         barra.setOrientation(LinearLayout.HORIZONTAL);
         barra.setGravity(Gravity.END);
-        barra.addView(botonBarra("⌨", v -> alternar(teclado)));
+        botonTeclado = botonBarra("⌨", v -> alternar(teclado));
+        botonTeclado.setId(View.generateViewId());
+        barra.addView(botonTeclado);
         barra.addView(botonBarra("🕹", v -> alternar(mandoVista)));
         barra.addView(botonBarra("⛶", v -> alternarCompleta()));
         barra.addView(botonBarra("✕", v -> finish()));
@@ -253,6 +271,13 @@ public class EmuActivity extends Activity {
         inferior.addView(mandoVista);
 
         setContentView(raiz);
+        if (esTv) {
+            // En el salón la demo nace a pantalla completa apaisada;
+            // barra, LED y discos quedan como overlay enfocable.
+            completa = false;
+            alternarCompleta();
+            botonTeclado.post(() -> botonTeclado.requestFocus());
+        }
 
         bufferVideo = ByteBuffer.allocateDirect(ANCHO_BUF * ALTO_BUF * 2);
         bufferVideo.order(ByteOrder.nativeOrder());
@@ -384,14 +409,39 @@ public class EmuActivity extends Activity {
     private Button botonBarra(String texto, View.OnClickListener accion) {
         Button b = new Button(this);
         b.setText(texto);
-        b.setTextSize(16);
-        b.setAlpha(0.85f);
+        b.setTextSize(esTv ? 20 : 16);
+        b.setAlpha(0.9f);
+        focoVisible(b);
         b.setOnClickListener(accion);
         return b;
     }
+
+    // Foco de mando visible (Android TV): fondo claro al enfocar,
+    // para saber siempre dónde está la cruceta en el salón.
+    private void focoVisible(Button b) {
+        b.setFocusable(true);
+        b.setFocusableInTouchMode(true);
+        StateListDrawable fondo = new StateListDrawable();
+        fondo.addState(new int[]{android.R.attr.state_focused},
+                new ColorDrawable(0xFF2E7D32));
+        fondo.addState(new int[]{},
+                new ColorDrawable(0xAA23235F));
+        b.setBackground(fondo);
+        b.setTextColor(Color.WHITE);
+    }
     private void alternar(View v) {
-        v.setVisibility(v.getVisibility() == View.VISIBLE
-                ? View.GONE : View.VISIBLE);
+        boolean abrir = v.getVisibility() != View.VISIBLE;
+        v.setVisibility(abrir ? View.VISIBLE : View.GONE);
+        if (esTv && abrir) v.post(() -> enfocarPrimero(v));
+    }
+    private boolean enfocarPrimero(View v) {
+        if (v instanceof Button) return v.requestFocus();
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++)
+                if (enfocarPrimero(g.getChildAt(i))) return true;
+        }
+        return false;
     }
 
     private void pintarBotonesDisco() {
@@ -422,7 +472,8 @@ public class EmuActivity extends Activity {
             final int indice = i;
             Button b = new Button(this);
             b.setText("💾 " + nombresDiscos[i].split(" · ")[0]);
-            b.setTextSize(12);
+            b.setTextSize(esTv ? 16 : 12);
+            focoVisible(b);
             b.setOnClickListener(v -> {
                 // Cambio en caliente y warp breve para la carga de
                 // la siguiente parte sin petardeo ni espera.
@@ -440,6 +491,13 @@ public class EmuActivity extends Activity {
                 }).start();
             });
             b.setTag(indice);
+            b.setId(View.generateViewId());
+            // Foco explícito barra<->discos: el espacial no cruzaba
+            // de la barra superior a los discos (medido en TV).
+            if (botonTeclado != null) {
+                botonTeclado.setNextFocusDownId(b.getId());
+                b.setNextFocusUpId(botonTeclado.getId());
+            }
             botonesDisco.add(b);
             filaDiscos.addView(b);
         }
@@ -787,8 +845,9 @@ public class EmuActivity extends Activity {
                     | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
             diag.setVisibility(View.GONE);
         } else {
-            setRequestedOrientation(
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            setRequestedOrientation(esTv
+                    ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             if (Build.VERSION.SDK_INT >= 30) {
                 getWindow().setDecorFitsSystemWindows(true);
                 WindowInsetsController ctrl =
@@ -812,9 +871,52 @@ public class EmuActivity extends Activity {
         superficie.setLayoutParams(lp);
     }
 
+    // Mando de Android TV (0.46): con teclado/mando en pantalla la
+    // cruceta navega la interfaz; sin ellos, la cruceta es el
+    // joystick puerto 2 y OK el fuego. MENU alterna el teclado.
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int codigo = e.getKeyCode();
+        boolean abajo = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (codigo == KeyEvent.KEYCODE_MENU && abajo) {
+            alternar(teclado);
+            return true;
+        }
+        // Teclado abierto o foco en un botón: cruceta de interfaz.
+        // Mando abierto o sin foco en botones: cruceta joystick.
+        boolean interfaz = teclado.getVisibility() == View.VISIBLE
+                || (mandoVista.getVisibility() != View.VISIBLE
+                    && getCurrentFocus() instanceof Button);
+        if (!interfaz && esTv) {
+            int bit = -1;
+            if (codigo == KeyEvent.KEYCODE_DPAD_UP) bit = 4;
+            else if (codigo == KeyEvent.KEYCODE_DPAD_DOWN) bit = 5;
+            else if (codigo == KeyEvent.KEYCODE_DPAD_LEFT) bit = 6;
+            else if (codigo == KeyEvent.KEYCODE_DPAD_RIGHT) bit = 7;
+            else if (codigo == KeyEvent.KEYCODE_DPAD_CENTER
+                    || codigo == KeyEvent.KEYCODE_ENTER
+                    || codigo == KeyEvent.KEYCODE_BUTTON_A) bit = 8;
+            else if (codigo == KeyEvent.KEYCODE_SPACE) {
+                nativoTecla(32, abajo);
+                return true;
+            }
+            if (bit >= 0) {
+                if (abajo) mascaraMandoRemoto |= (1 << bit);
+                else mascaraMandoRemoto &= ~(1 << bit);
+                nativoMando(mascaraMandoRemoto);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
     @Override
     public void onBackPressed() {
-        if (completa) alternarCompleta();
+        if (teclado.getVisibility() == View.VISIBLE)
+            teclado.setVisibility(View.GONE);
+        else if (mandoVista.getVisibility() == View.VISIBLE)
+            mandoVista.setVisibility(View.GONE);
+        else if (completa && !esTv) alternarCompleta();
         else finish();
     }
 
@@ -870,6 +972,7 @@ public class EmuActivity extends Activity {
                 b.setSingleLine(true);
                 b.setMinWidth(0); b.setMinimumWidth(0);
                 b.setPadding(1, 6, 1, 6);
+                focoVisible(b);
                 // SHIFT/CTRL/C= conmutan. STOP retiene solo unos
                 // segundos (0.44): hace falta para el combo
                 // STOP+RESTORE a un dedo, pero antes quedaba
@@ -921,6 +1024,16 @@ public class EmuActivity extends Activity {
                         }
                         return true;
                     });
+                    // OK del mando (Android TV): pulsación breve,
+                    // el OnTouch solo responde al dedo.
+                    b.setOnClickListener(v -> {
+                        nativoTecla(codigo, true);
+                        b.setTextColor(Color.GREEN);
+                        b.postDelayed(() -> {
+                            nativoTecla(codigo, false);
+                            b.setTextColor(Color.WHITE);
+                        }, 220);
+                    });
                 }
                 // RETURN/HOME/SPACE más anchas, como en el C64
                 // real; si no, la etiqueta se corta por la derecha.
@@ -953,6 +1066,7 @@ public class EmuActivity extends Activity {
             Button b = new Button(this);
             b.setText((String) par[0]);
             b.setTextSize(18);
+            focoVisible(b);
             int bit = (Integer) par[1];
             b.setOnTouchListener((v, e) -> {
                 if (e.getAction() == MotionEvent.ACTION_DOWN)

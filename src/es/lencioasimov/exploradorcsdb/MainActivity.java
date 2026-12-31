@@ -12,7 +12,10 @@
 package es.lencioasimov.exploradorcsdb;
 
 import android.app.Activity;
+import android.app.UiModeManager;
+import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -68,6 +71,9 @@ public class MainActivity extends Activity {
             "ExploradorCSDb-Android/0.11 (LencioAsimov)";
 
     private WebView web;
+    // Android TV (0.46): mismo APK; en TV se fuerza apaisado y la
+    // página recibe ?tv=1 para foco grande de mando a distancia.
+    private boolean esTv;
     // Vista de pantalla completa HTML5 (botón ⛶ del emulador, 0.6):
     // la WebView la entrega en onShowCustomView y hay que mostrarla
     // sobre todo lo demás en modo inmersivo; atrás sale de ella.
@@ -92,7 +98,7 @@ public class MainActivity extends Activity {
         super.onCreate(estado);
         // Prueba automatizada por ADB (0.39): solo con este extra
         // explícito la app se muestra sobre el bloqueo, para poder
-        // verificarla sin tocar la pantalla de bloqueo del usuario.
+        // verificarla sin tocar la pantalla de bloqueo de el usuario.
         // En uso normal no cambia nada.
         if (getIntent().getBooleanExtra("pruebaSobreBloqueo", false)
                 && Build.VERSION.SDK_INT >= 27) {
@@ -101,6 +107,12 @@ public class MainActivity extends Activity {
         }
         // La pantalla no se apaga mientras se mira/juega una demo.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        UiModeManager ui = (UiModeManager) getSystemService(
+                Context.UI_MODE_SERVICE);
+        esTv = ui != null && ui.getCurrentModeType()
+                == Configuration.UI_MODE_TYPE_TELEVISION;
+        if (esTv) setRequestedOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
 
         web = new WebView(this);
         WebSettings ajustes = web.getSettings();
@@ -136,9 +148,12 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new PuenteCompleta(), "AndroidCompleta");
         web.addJavascriptInterface(new PuenteEstado(), "AndroidEstado");
         web.addJavascriptInterface(new PuenteNativo(), "AndroidNativo");
+        web.setFocusable(true);
+        web.setFocusableInTouchMode(true);
         setContentView(web);
         arrancarServidorLocal();
-        web.loadUrl(urlInicio);
+        web.loadUrl(urlInicio + (esTv ? "?tv=1" : ""));
+        if (esTv) web.requestFocus();
     }
 
     @Override
@@ -338,8 +353,9 @@ public class MainActivity extends Activity {
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
                 } else {
-                    setRequestedOrientation(
-                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                    setRequestedOrientation(esTv
+                            ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                            : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
                     if (Build.VERSION.SDK_INT >= 30) {
                         getWindow().setDecorFitsSystemWindows(true);
                         WindowInsetsController ctrl =
