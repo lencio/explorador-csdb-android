@@ -8,7 +8,7 @@ C64 en pantalla, pantalla completa apaisada, demos multidisco con
 selector de discos y LED verde de actividad de la 1541.
 
 **LencioAsimov**, con la ayuda de **Muse** (asistente personal de
-Meta). Versión del fuente: **0.55**.
+Meta). Versión del fuente: **0.56**.
 
 La versión de escritorio (Windows/macOS/Linux, lanza en VICE o en
 MiSTer) está en
@@ -117,7 +117,7 @@ El icono usa el logo de CSDb, de csdb.dk.
 - **csdb.dk** y su comunidad — el catálogo de demos.
 
 
-## Android TV (0.55)
+## Android TV (0.55-0.56)
 
 El mismo APK funciona en móvil y Android TV: categoría Leanback y
 banner para el launcher de TV, navegación completa con mando
@@ -126,3 +126,8 @@ pantalla manejable con cruceta, botones de disco y LED de actividad
 visibles, y demo a pantalla completa apaisada al lanzar. Sin mando
 en pantalla: la cruceta actúa como joystick puerto 2 y OK como
 fuego; con el teclado abierto, la cruceta navega las teclas.
+
+0.56: la primera demo al cargar mes muestra su imagen en la
+ficha sin mover el foco, y la captura se prueba en PNG, GIF y
+JPG (CSDb no siempre la tiene en PNG; «Bad Apple 64» la tiene
+en GIF). Verificado en Chromecast con junio de 2014.

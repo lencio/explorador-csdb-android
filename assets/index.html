@@ -267,7 +267,7 @@ async function cargarMes(){
       " ¿Tiene el móvil conexión a internet?";
     demos=[];
   }
-  pintarLista();
+  pintarLista(true);
 }
 // Mismo parseo que la app de escritorio (ClienteCsdb.ParsearListado).
 function parsearListado(html,mes){
@@ -287,12 +287,37 @@ function parsearListado(html,mes){
 }
 
 /* ---------- Lista y ficha ---------- */
-function pintarLista(){
+// Previsualización TV (0.55): captura y datos en la ficha al
+// pasar el foco por una demo, sin pedir la ficha XML a CSDb.
+// Captura de CSDb: no siempre es PNG. «Bad Apple 64»
+// (#131628) la tiene en GIF y solo probar PNG la dejaba sin
+// imagen (reportado el 2026-12-31); se prueban las extensiones que
+// usa CSDb en orden hasta que una cargue.
+function cargarCaptura(d){
+  const cap=$("captura"), exts=["png","gif","jpg"];
+  let i=0;
+  cap.style.display="none";
+  cap.onload=()=>cap.style.display="block";
+  cap.onerror=()=>{ i++;
+    if(i<exts.length)
+      cap.src=`https://csdb.dk/gfx/releases/${Math.floor(d.id/1000)*1000}/${d.id}.${exts[i]}`;
+    else cap.style.display="none"; };
+  cap.src=`https://csdb.dk/gfx/releases/${Math.floor(d.id/1000)*1000}/${d.id}.png`;
+}
+function previsualizar(d){
+  cargarCaptura(d);
+  $("fNombre").textContent=d.nombre;
+  $("fMeta").textContent=[d.grupo,d.fecha,d.tipo,"CSDb #"+d.id]
+    .filter(Boolean).join(" · ");
+}
+function pintarLista(preverPrimera=false){
   const tipo=$("tipo").value, q=$("buscar").value.toLowerCase();
   const ul=$("lista"); ul.innerHTML="";
+  let primeraVisible=null;
   for(const d of demos){
     if(tipo&&d.tipo!==tipo) continue;
     if(q&&!(d.nombre+" "+d.grupo).toLowerCase().includes(q)) continue;
+    if(!primeraVisible) primeraVisible=d;
     const li=document.createElement("li");
     li.innerHTML="<b></b><span></span>";
     li.querySelector("b").textContent=d.nombre;
@@ -306,20 +331,15 @@ function pintarLista(){
     };
     li.onfocus=()=>{
       li.scrollIntoView({block:"nearest"});
-      // En TV la previsualización se ve al pasar el foco por la
-      // demo, sin esperar a OK ni pedir la ficha a CSDb cada vez.
-      if(ES_TV){
-        const cap=$("captura");
-        cap.onload=()=>cap.style.display="block";
-        cap.onerror=()=>cap.style.display="none";
-        cap.src=`https://csdb.dk/gfx/releases/${Math.floor(d.id/1000)*1000}/${d.id}.png`;
-        $("fNombre").textContent=d.nombre;
-        $("fMeta").textContent=[d.grupo,d.fecha,d.tipo,"CSDb #"+d.id]
-          .filter(Boolean).join(" · ");
-      }
+      if(ES_TV) previsualizar(d);
     };
     ul.appendChild(li);
   }
+  // Al cargar mes (0.56) el foco sigue en el selector de fecha,
+  // así que no hay evento focus sobre la primera demo y su ficha
+  // quedaba sin imagen. Se previsualiza la primera visible sin
+  // mover el foco del mando.
+  if(ES_TV&&preverPrimera&&primeraVisible) previsualizar(primeraVisible);
 }
 $("tipo").onchange=()=>{pintarLista();guardarEstado();};
 $("buscar").oninput=()=>{pintarLista();guardarEstado();};
@@ -357,7 +377,7 @@ $("mes").addEventListener("change",guardarEstado);
 const EJEMPLO=[{"id":144003,"nombre":"V8 Music","grupo":"Commandos","tipo":"C64 One-File Demo","fecha":"1985-12-31"},{"id":154971,"nombre":"One Man and His Droid Music","grupo":"Weststadt Cracker Gießen","tipo":"C64 One-File Demo","fecha":"1985-12-31"},{"id":150996,"nombre":"Music 3D Skramble","grupo":"Weststadt Cracker Gießen","tipo":"C64 One-File Demo","fecha":"1985-12-30"},{"id":161117,"nombre":"100 Years","grupo":"Curesoft","tipo":"C64 One-File Demo","fecha":"1985-12-29"},{"id":10253,"nombre":"Rambo Music Selector","grupo":"Flying Crackers","tipo":"C64 One-File Demo","fecha":"1985-12-23"},{"id":212320,"nombre":"X-Mas Gift","grupo":"Danish Elite","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":196602,"nombre":"Rambo Music","grupo":"Commandos","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":87861,"nombre":"Hugh Riley X-Mas","grupo":"Hugh Riley","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":94082,"nombre":"Compunet Christmas Demo","grupo":"","tipo":"C64 One-File Demo","fecha":"1985-12"}];
 $("ejemplo").onclick=()=>{demos=EJEMPLO;$("mes").value="1985-12";
   $("estado").textContent="Ejemplo real: diciembre de 1985 (9 demos).";
-  pintarLista();guardarEstado();};
+  pintarLista(true);guardarEstado();};
 
 async function seleccionar(d){
   seleccionada=d; ficheroLocal=null; pintarLista();
