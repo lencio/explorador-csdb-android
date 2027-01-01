@@ -145,3 +145,13 @@ la franja izquierda (la demo ya nace a pantalla completa y no
 hacía nada); quedan teclado, joystick y cerrar. En el móvil el
 botón se queda. Verificado en Chromecast con Vicious Sid y Edge
 of Disgrace, foco cruceta entre franjas sin huecos.
+
+0.59: panel joystick pulsable con el mando de TV. Antes, con el
+panel abierto, la cruceta iba directa al joystick puerto 2 y los
+botones del panel solo respondían al dedo, así que ningún botón
+se podía pulsar con OK (a diferencia del teclado). Ahora la
+cruceta recorre ◀ ▲ ▼ ▶ FUEGO, OK pulsa cada botón en el núcleo
+y atrás cierra devolviendo el foco. Botones de disco unificados
+en TV: icono encima, nombre debajo, mismo tamaño y alineación,
+LED a la izquierda de Disco 1. Verificado en Android TV con
+Vicious Sid (2 discos) y Edge of Disgrace (3 discos).

@@ -102,6 +102,7 @@ public class EmuActivity extends Activity {
     private volatile boolean ledEncendido = false;
     private LinearLayout teclado;
     private Button botonTeclado;
+    private Button botonMando;
     private LinearLayout mandoVista;
     private boolean completa = false;
     // Android TV (0.46): apaisado completo natural y mando.
@@ -221,7 +222,7 @@ public class EmuActivity extends Activity {
         raiz.addView(superficie, lpSup);
 
         // Controles: en TV van en vertical en la franja negra
-        // izquierda (petición del usuario, 2027-01-01), sin tapar la demo; en
+        // izquierda (el usuario, 2027-01-01), sin tapar la demo; en
         // el móvil siguen en la barra superior de siempre.
         LinearLayout barra = new LinearLayout(this);
         barraControles = barra;
@@ -232,13 +233,13 @@ public class EmuActivity extends Activity {
         botonTeclado.setId(View.generateViewId());
         barra.addView(botonTeclado);
         botonesControl.add(botonTeclado);
-        Button botonMando = botonBarra("🕹", v -> alternar(mandoVista));
+        botonMando = botonBarra("🕹", v -> alternar(mandoVista));
         botonMando.setId(View.generateViewId());
         barra.addView(botonMando);
         botonesControl.add(botonMando);
         // En TV la demo ya nace a pantalla completa y este botón
-        // no hace nada (petición del usuario, 2027-01-01): fuera
-        // de la franja. En el móvil se queda, ahí sí alterna.
+        // no hace nada (el usuario, 2027-01-01): fuera de la franja.
+        // En el móvil se queda, ahí sí alterna la vista.
         if (!esTv) {
             Button botonCompleta = botonBarra("⛶",
                     v -> alternarCompleta());
@@ -304,7 +305,7 @@ public class EmuActivity extends Activity {
         raiz.addView(inferior, lpInf);
 
         // Botones de disco: en TV en vertical en la franja negra
-        // derecha con el LED (petición del usuario, 2027-01-01); en el móvil en
+        // derecha con el LED (el usuario, 2027-01-01); en el móvil en
         // fila encima del teclado, como hasta ahora.
         filaDiscos = new LinearLayout(this);
         filaDiscos.setOrientation(esTv ? LinearLayout.VERTICAL
@@ -583,8 +584,20 @@ public class EmuActivity extends Activity {
             final int i = orden.get(oi);
             final int indice = i;
             Button b = new Button(this);
-            b.setText("💾 " + nombresDiscos[i].split(" · ")[0]);
+            // En TV todos los discos iguales (el usuario, 2027-01-01):
+            // icono de disco encima y nombre debajo, centrado.
+            // Antes Disco 1, más estrecho por el LED, partía el
+            // texto en dos líneas y los demás iban en una,
+            // desalineados. En el móvil sigue en una línea.
+            b.setText(esTv
+                    ? "💾\n" + nombresDiscos[i].split(" · ")[0]
+                            .toUpperCase()
+                    : "💾 " + nombresDiscos[i].split(" · ")[0]);
             b.setTextSize(esTv ? 16 : 12);
+            if (esTv) {
+                b.setGravity(Gravity.CENTER);
+                b.setPadding(4, 8, 4, 8);
+            }
             focoVisible(b);
             b.setOnClickListener(v -> {
                 // Cambio en caliente y warp breve para la carga de
@@ -606,25 +619,35 @@ public class EmuActivity extends Activity {
             b.setId(View.generateViewId());
             botonesDisco.add(b);
             if (esTv) {
-                b.setLayoutParams(new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT));
+                // Misma fila para todos: columna del LED (solo
+                // Disco 1 lo lleva, los demás un hueco del mismo
+                // ancho) y botón del mismo tamaño y alineación.
+                float densidad = getResources().getDisplayMetrics()
+                        .density;
+                int anchoLed = (int) (44 * densidad);
+                int altoBoton = (int) (76 * densidad);
+                LinearLayout fila = new LinearLayout(this);
+                fila.setOrientation(LinearLayout.HORIZONTAL);
+                fila.setGravity(Gravity.CENTER_VERTICAL);
                 if (oi == 0) {
                     // LED a la izquierda de Disco 1, dentro de la
-                    // franja derecha.
-                    LinearLayout filaLed = new LinearLayout(this);
-                    filaLed.setOrientation(LinearLayout.HORIZONTAL);
-                    filaLed.setGravity(Gravity.CENTER_VERTICAL);
-                    filaLed.addView(ledDisco);
-                    filaLed.addView(b, new LinearLayout.LayoutParams(
-                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-                    filaDiscos.addView(filaLed,
-                            new LinearLayout.LayoutParams(
-                                    LinearLayout.LayoutParams.MATCH_PARENT,
-                                    LinearLayout.LayoutParams.WRAP_CONTENT));
+                    // franja derecha, como hasta ahora.
+                    ledDisco.setGravity(Gravity.CENTER);
+                    fila.addView(ledDisco,
+                            new LinearLayout.LayoutParams(anchoLed,
+                                    LinearLayout.LayoutParams
+                                            .WRAP_CONTENT));
                 } else {
-                    filaDiscos.addView(b);
+                    View hueco = new View(this);
+                    fila.addView(hueco,
+                            new LinearLayout.LayoutParams(anchoLed, 1));
                 }
+                fila.addView(b, new LinearLayout.LayoutParams(
+                        0, altoBoton, 1f));
+                filaDiscos.addView(fila,
+                        new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT));
             } else {
                 filaDiscos.addView(b);
             }
@@ -1029,11 +1052,16 @@ public class EmuActivity extends Activity {
             alternar(teclado);
             return true;
         }
-        // Teclado abierto o foco en un botón: cruceta de interfaz.
-        // Mando abierto o sin foco en botones: cruceta joystick.
+        // Teclado o panel joystick abiertos, o foco en un botón:
+        // cruceta de interfaz, para poder enfocar cada botón del
+        // panel y pulsarlo con OK (el usuario, 2027-01-01: con el panel
+        // abierto la cruceta iba directa al joystick puerto 2 y
+        // ningún botón del panel se podía pulsar, a diferencia del
+        // teclado). Sin paneles y sin foco en botones, la cruceta
+        // sigue siendo el joystick puerto 2 y OK el fuego.
         boolean interfaz = teclado.getVisibility() == View.VISIBLE
-                || (mandoVista.getVisibility() != View.VISIBLE
-                    && getCurrentFocus() instanceof Button);
+                || mandoVista.getVisibility() == View.VISIBLE
+                || getCurrentFocus() instanceof Button;
         if (!interfaz && esTv) {
             int bit = -1;
             if (codigo == KeyEvent.KEYCODE_DPAD_UP) bit = 4;
@@ -1067,7 +1095,12 @@ public class EmuActivity extends Activity {
             }
         } else if (mandoVista.getVisibility() == View.VISIBLE) {
             mandoVista.setVisibility(View.GONE);
-            if (esTv) ajustarDemo();
+            if (esTv) {
+                ajustarDemo();
+                // Atrás cierra el panel y devuelve el foco al
+                // botón joystick de la franja izquierda.
+                if (botonMando != null) botonMando.requestFocus();
+            }
         }
         else if (completa && !esTv) alternarCompleta();
         else finish();
@@ -1215,8 +1248,10 @@ public class EmuActivity extends Activity {
             {"◀", 6}, {"▲", 4}, {"▼", 5}, {"▶", 7}, {"● FUEGO", 8},
         };
         final int[] mascara = {0};
+        List<Button> lista = new ArrayList<>();
         for (Object[] par : botones) {
             Button b = new Button(this);
+            b.setId(View.generateViewId());
             b.setText((String) par[0]);
             b.setTextSize(18);
             focoVisible(b);
@@ -1230,7 +1265,35 @@ public class EmuActivity extends Activity {
                 nativoMando(mascara[0]);
                 return true;
             });
+            // OK del mando de TV (0.59): cada botón del panel,
+            // direcciones y FUEGO, se pulsa de verdad en el
+            // núcleo con una pulsación breve, igual que las
+            // teclas del teclado C64. Antes solo respondía al
+            // dedo (OnTouch) y con el mando no se podía pulsar
+            // ningún botón (el usuario, 2027-01-01).
+            b.setOnClickListener(v -> {
+                mascara[0] |= (1 << bit);
+                nativoMando(mascara[0]);
+                Log.i(TAG, "JOYSTICK panel bit=" + bit
+                        + " mascara=" + mascara[0]);
+                b.setTextColor(Color.GREEN);
+                b.postDelayed(() -> {
+                    mascara[0] &= ~(1 << bit);
+                    nativoMando(mascara[0]);
+                    b.setTextColor(Color.WHITE);
+                }, 220);
+            });
+            lista.add(b);
             fila.addView(b);
+        }
+        // Cruceta explícita entre los botones del panel: izquierda
+        // y derecha recorren ◀ ▲ ▼ ▶ FUEGO sin saltar a las
+        // franjas laterales.
+        for (int i = 0; i < lista.size(); i++) {
+            if (i > 0) lista.get(i).setNextFocusLeftId(
+                    lista.get(i - 1).getId());
+            if (i + 1 < lista.size()) lista.get(i).setNextFocusRightId(
+                    lista.get(i + 1).getId());
         }
         return fila;
     }
