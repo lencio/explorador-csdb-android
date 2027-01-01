@@ -236,10 +236,16 @@ public class EmuActivity extends Activity {
         botonMando.setId(View.generateViewId());
         barra.addView(botonMando);
         botonesControl.add(botonMando);
-        Button botonCompleta = botonBarra("⛶", v -> alternarCompleta());
-        botonCompleta.setId(View.generateViewId());
-        barra.addView(botonCompleta);
-        botonesControl.add(botonCompleta);
+        // En TV la demo ya nace a pantalla completa y este botón
+        // no hace nada (petición del usuario, 2027-01-01): fuera
+        // de la franja. En el móvil se queda, ahí sí alterna.
+        if (!esTv) {
+            Button botonCompleta = botonBarra("⛶",
+                    v -> alternarCompleta());
+            botonCompleta.setId(View.generateViewId());
+            barra.addView(botonCompleta);
+            botonesControl.add(botonCompleta);
+        }
         Button botonCerrar = botonBarra("✕", v -> finish());
         botonCerrar.setId(View.generateViewId());
         barra.addView(botonCerrar);

@@ -8,7 +8,7 @@ C64 en pantalla, pantalla completa apaisada, demos multidisco con
 selector de discos y LED verde de actividad de la 1541.
 
 **LencioAsimov**, con la ayuda de **Muse** (asistente personal de
-Meta). Versión del fuente: **0.57**.
+Meta). Versión del fuente: **0.58**.
 
 La versión de escritorio (Windows/macOS/Linux, lanza en VICE o en
 MiSTer) está en
@@ -138,3 +138,10 @@ negra izquierda y los botones de disco con el LED en la franja
 negra derecha, demo 4:3 centrada sin que nada la tape; al abrir
 el teclado/mando la demo se encoge al hueco libre. Cruceta entre
 franjas con foco visible.
+
+
+0.58: en Android TV se retira el botón de pantalla completa de
+la franja izquierda (la demo ya nace a pantalla completa y no
+hacía nada); quedan teclado, joystick y cerrar. En el móvil el
+botón se queda. Verificado en Chromecast con Vicious Sid y Edge
+of Disgrace, foco cruceta entre franjas sin huecos.
