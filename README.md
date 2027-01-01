@@ -155,3 +155,10 @@ y atrás cierra devolviendo el foco. Botones de disco unificados
 en TV: icono encima, nombre debajo, mismo tamaño y alineación,
 LED a la izquierda de Disco 1. Verificado en Android TV con
 Vicious Sid (2 discos) y Edge of Disgrace (3 discos).
+
+0.60: fuera la opción de elegir/abrir archivos locales y el
+año-mes de ejemplo (botón con demos incrustadas y mes inicial
+fijo). La app queda centrada en el catálogo CSDb: por defecto
+el mes actual y, con estado guardado, el último mes usado.
+Verificado en Android TV cargando un mes y lanzando demos de
+2 y 3 discos, con persistencia tras cerrar la app.

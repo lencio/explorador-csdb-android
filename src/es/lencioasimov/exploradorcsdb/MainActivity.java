@@ -25,7 +25,6 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.webkit.ValueCallback;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -85,10 +84,6 @@ public class MainActivity extends Activity {
     // página pone la caja del emulador a pantalla completa con CSS
     // y este puente pone la actividad en inmersivo apaisado.
     private boolean completaNativa;
-    // Selector de ficheros de la página (abrir demo local).
-    private ValueCallback<Uri[]> respuestaFichero;
-    private static final int CODIGO_FICHERO = 1;
-
     // Ritmo prudente con CSDb: última petición y cerrojo para serializar.
     private static long ultimaPeticionCsdb = 0;
     private static final Object CERROJO_CSDB = new Object();
@@ -98,7 +93,7 @@ public class MainActivity extends Activity {
         super.onCreate(estado);
         // Prueba automatizada por ADB (0.39): solo con este extra
         // explícito la app se muestra sobre el bloqueo, para poder
-        // verificarla sin tocar la pantalla de bloqueo de el usuario.
+        // verificarla sin tocar la pantalla de bloqueo del usuario.
         // En uso normal no cambia nada.
         if (getIntent().getBooleanExtra("pruebaSobreBloqueo", false)
                 && Build.VERSION.SDK_INT >= 27) {
@@ -124,26 +119,9 @@ public class MainActivity extends Activity {
         ajustes.setAllowContentAccess(false);
 
         web.setWebViewClient(new ClienteWeb());
-        web.setWebChromeClient(new WebChromeClient() {
-            // <input type="file"> de la página: selector del sistema.
-            @Override
-            public boolean onShowFileChooser(WebView vista,
-                    ValueCallback<Uri[]> respuesta,
-                    FileChooserParams parametros) {
-                if (respuestaFichero != null) {
-                    respuestaFichero.onReceiveValue(null);
-                }
-                respuestaFichero = respuesta;
-                Intent intento = parametros.createIntent();
-                try {
-                    startActivityForResult(intento, CODIGO_FICHERO);
-                } catch (Exception e) {
-                    respuestaFichero = null;
-                    return false;
-                }
-                return true;
-            }
-        });
+        // Sin selector de archivos (0.60, el usuario): la app es solo
+        // catálogo CSDb; no hay opción de abrir demos locales.
+        web.setWebChromeClient(new WebChromeClient());
 
         web.addJavascriptInterface(new PuenteCompleta(), "AndroidCompleta");
         web.addJavascriptInterface(new PuenteEstado(), "AndroidEstado");
@@ -154,20 +132,6 @@ public class MainActivity extends Activity {
         arrancarServidorLocal();
         web.loadUrl(urlInicio + (esTv ? "?tv=1" : ""));
         if (esTv) web.requestFocus();
-    }
-
-    @Override
-    protected void onActivityResult(int codigo, int resultado, Intent datos) {
-        super.onActivityResult(codigo, resultado, datos);
-        if (codigo == CODIGO_FICHERO && respuestaFichero != null) {
-            Uri[] uris = null;
-            if (resultado == RESULT_OK && datos != null) {
-                Uri uri = datos.getData();
-                if (uri != null) uris = new Uri[]{uri};
-            }
-            respuestaFichero.onReceiveValue(uris);
-            respuestaFichero = null;
-        }
     }
 
     @Override

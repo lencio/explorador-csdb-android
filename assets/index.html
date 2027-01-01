@@ -127,7 +127,7 @@
   button.tecla.activa{background:var(--acento);border-color:#fff}
   /* Android TV (0.46): foco de mando inconfundible a distancia,
      letra mayor y lista/ficha siempre en dos columnas apaisadas. */
-  html.tv{font-size:10px} /* fuente de la app a la mitad en TV (el usuario) */
+  html.tv{font-size:10px} /* fuente de la app a la mitad en TV  */
   html.tv main{max-width:none;grid-template-columns:1fr 1fr;padding:1rem}
   html.tv #lista{max-height:62vh}
   html.tv #lista li{padding:.8rem .6rem}
@@ -150,9 +150,8 @@
 <main>
   <section class="panel">
     <div class="fila">
-      <input type="month" id="mes" min="1982-01" value="1985-12" aria-label="Mes">
+      <input type="month" id="mes" min="1982-01" aria-label="Mes">
       <button id="cargar">Cargar mes</button>
-      <button id="ejemplo">Ejemplo dic-1985</button>
     </div>
     <div class="fila">
       <select id="tipo" aria-label="Tipo"><option value="">Todos los tipos</option>
@@ -160,13 +159,8 @@
         <option>C64 Basic Demo</option><option>C64 Fake Demo</option></select>
       <input type="search" id="buscar" placeholder="Buscar nombre o grupo…">
     </div>
-    <p id="estado">Elige un mes y pulsa «Cargar mes», o prueba el ejemplo.</p>
+    <p id="estado">Elige un mes y pulsa «Cargar mes».</p>
     <ul id="lista"></ul>
-    <div class="fila">
-      <label>Abrir demo local (.prg/.d64/.crt/.tap/.zip/.gz/.tar.gz;
-        puedes elegir varios discos a la vez)
-        <input type="file" id="fichero" multiple style="width:100%"></label>
-    </div>
   </section>
   <section class="panel">
     <img id="captura" alt="Captura de la demo en CSDb">
@@ -209,8 +203,12 @@ if(window.AndroidNativo){
 const ES_TV=new URLSearchParams(location.search).has("tv");
 if(ES_TV) document.documentElement.classList.add("tv");
 const TIPOS=["C64 Demo","C64 One-File Demo","C64 Basic Demo","C64 Fake Demo"];
-let demos=[], seleccionada=null, ficheroLocal=null; // {nombre, datos:ArrayBuffer}
-let ficherosLocales=[]; // todos los ficheros de la demo local (multidisco)
+// Sin año-mes de ejemplo (el usuario, 2027-01-01): por defecto el mes
+// actual; si hay estado guardado, restaurarEstado() pone el último
+// mes que él usó (persistencia intacta).
+(()=>{const h=new Date();
+  $("mes").value=h.getFullYear()+"-"+String(h.getMonth()+1).padStart(2,"0");})();
+let demos=[], seleccionada=null;
 function guardarClave(clave,valor){
   try{ if(window.AndroidEstado) AndroidEstado.guardar(clave,valor);
        else localStorage.setItem(clave,valor); }catch(e){}
@@ -291,7 +289,7 @@ function parsearListado(html,mes){
 // pasar el foco por una demo, sin pedir la ficha XML a CSDb.
 // Captura de CSDb: no siempre es PNG. «Bad Apple 64»
 // (#131628) la tiene en GIF y solo probar PNG la dejaba sin
-// imagen (reportado el 2026-12-31); se prueban las extensiones que
+// imagen (el usuario, 2026-12-31); se prueban las extensiones que
 // usa CSDb en orden hasta que una cargue.
 function cargarCaptura(d){
   const cap=$("captura"), exts=["png","gif","jpg"];
@@ -337,8 +335,8 @@ function pintarLista(preverPrimera=false){
   }
   // Al cargar mes (0.56) el foco sigue en el selector de fecha,
   // así que no hay evento focus sobre la primera demo y su ficha
-  // quedaba sin imagen. Se previsualiza la primera visible sin
-  // mover el foco del mando.
+  // quedaba sin imagen (el usuario, 2026-12-31). Se previsualiza la
+  // primera visible sin mover el foco del mando.
   if(ES_TV&&preverPrimera&&primeraVisible) previsualizar(primeraVisible);
 }
 $("tipo").onchange=()=>{pintarLista();guardarEstado();};
@@ -361,6 +359,9 @@ function restaurarEstado(){
   try{
     const e=JSON.parse(leerClave("estadoExplorador")||"null");
     if(!e) return;
+    // Un estado guardado del antiguo ejemplo no resucita (0.60):
+    // ni su lista ni su año-mes; queda el mes actual por defecto.
+    if(e.estado&&e.estado.startsWith("Ejemplo real")) return;
     if(e.mes) $("mes").value=e.mes;
     if(e.tipo!=null) $("tipo").value=e.tipo;
     if(e.buscar!=null) $("buscar").value=e.buscar;
@@ -372,27 +373,19 @@ function restaurarEstado(){
 }
 $("mes").addEventListener("change",guardarEstado);
 
-// Ejemplo real incrustado (diciembre 1985, obtenido de csdb.dk el 2026-12-30):
-// demuestra lista/ficha sin red; lanzar descarga la demo de CSDb.
-const EJEMPLO=[{"id":144003,"nombre":"V8 Music","grupo":"Commandos","tipo":"C64 One-File Demo","fecha":"1985-12-31"},{"id":154971,"nombre":"One Man and His Droid Music","grupo":"Weststadt Cracker Gießen","tipo":"C64 One-File Demo","fecha":"1985-12-31"},{"id":150996,"nombre":"Music 3D Skramble","grupo":"Weststadt Cracker Gießen","tipo":"C64 One-File Demo","fecha":"1985-12-30"},{"id":161117,"nombre":"100 Years","grupo":"Curesoft","tipo":"C64 One-File Demo","fecha":"1985-12-29"},{"id":10253,"nombre":"Rambo Music Selector","grupo":"Flying Crackers","tipo":"C64 One-File Demo","fecha":"1985-12-23"},{"id":212320,"nombre":"X-Mas Gift","grupo":"Danish Elite","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":196602,"nombre":"Rambo Music","grupo":"Commandos","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":87861,"nombre":"Hugh Riley X-Mas","grupo":"Hugh Riley","tipo":"C64 One-File Demo","fecha":"1985-12"},{"id":94082,"nombre":"Compunet Christmas Demo","grupo":"","tipo":"C64 One-File Demo","fecha":"1985-12"}];
-$("ejemplo").onclick=()=>{demos=EJEMPLO;$("mes").value="1985-12";
-  $("estado").textContent="Ejemplo real: diciembre de 1985 (9 demos).";
-  pintarLista(true);guardarEstado();};
 
 async function seleccionar(d){
-  seleccionada=d; ficheroLocal=null; pintarLista();
+  seleccionada=d; pintarLista();
   $("fNombre").textContent=d.nombre;
   $("fMeta").textContent=[d.grupo,d.fecha,d.tipo,"CSDb #"+d.id].filter(Boolean).join(" · ");
   $("fCreditos").textContent=""; $("fFicheros").innerHTML="";
   // La captura se muestra con <img> directo de csdb.dk: para mostrarla no
   // hace falta CORS (solo haría falta para leer sus píxeles).
-  const cap=$("captura"); cap.style.display="none";
-  cap.onload=()=>cap.style.display="block"; cap.onerror=()=>cap.style.display="none";
-  cap.src=`https://csdb.dk/gfx/releases/${Math.floor(d.id/1000)*1000}/${d.id}.png`;
+  cargarCaptura(d);
   $("lanzar").disabled=false; $("lanzarDisco").disabled=false;
   // En TV, tras OK en la lista el foco pasa a «Lanzar»: la flecha
   // derecha desde la lista no cruzaba de columna en la WebView
-  // (medido en el Android TV), y así el flujo es OK + OK.
+  // (medido en el Chromecast), y así el flujo es OK + OK.
   if(ES_TV) $("lanzar").focus();
   $("lanzarDisco").classList.remove("recomendado"); $("notaDisco").textContent="";
   try{ // Ficha XML vía puente nativo: créditos y enlaces internos de descarga.
@@ -903,7 +896,7 @@ function cargarEstadoAlArrancar(estado,discoInicial){
 }
 /* ---------- Estado preguardado (0.33) ----------
    La primera carga con 1541 real va a tiempo real porque el
-   núcleo WASM satura la CPU del procesador de pruebas (renderer 117-192% +
+   núcleo WASM satura la CPU del procesador del móvil (renderer 117-192% +
    app ~60% medidos en el móvil de pruebas): warp/FF/drivers nulos no rompen
    el cap de ~50 fps. Para que los siguientes lanzamientos sean
    instantáneos, al sonar la demo en fase 2 se guarda su estado
@@ -1073,7 +1066,7 @@ function lanzarEnEmulador(nombre,datos,opciones={}){
   // arrancan en segundos en vez de minutos (a cambio, algún cargador
   // exótico de disco puede fallar; en escritorio/MiSTer va el de verdad).
   window.EJS_defaultOptions={
-    // Controles táctiles ocultos por defecto (petición de el usuario,
+    // Controles táctiles ocultos por defecto (petición del usuario,
     // 2026-12-30); se pueden activar en el menú de EmulatorJS.
     "virtual-gamepad":"disabled",
     // Entrada directa de teclado al núcleo (0.6): sin esto, EmulatorJS
@@ -1184,14 +1177,6 @@ async function descargarDeCsdb(todos){
 }
 $("lanzar").onclick=async()=>{
   try{
-    if(ficheroLocal){
-      const discosLocales=discosDe(ficherosLocales);
-      if(discosLocales.length)
-        lanzarEnEmulador(discosLocales[0].nombre,discosLocales[0].datos,
-          {discoCompleto:true,discos:discosLocales});
-      else lanzarEnEmulador(ficheroLocal.nombre,ficheroLocal.datos);
-      return;
-    }
     if(!seleccionada) return;
     // Lanzamiento inteligente (0.42): el botón principal descarga
     // el paquete entero y, si trae disco(s), lanza en disco
@@ -1215,35 +1200,13 @@ $("lanzar").onclick=async()=>{
 };
 $("lanzarDisco").onclick=async()=>{
   try{
-    const ficheros=ficheroLocal?ficherosLocales:await descargarDeCsdb(true);
+    const ficheros=await descargarDeCsdb(true);
     const discos=discosDe(ficheros);
     if(!discos.length)
       throw new Error("esta demo no trae disco (.d64/.d81/.g64); usa la vía rápida");
     lanzarEnEmulador(discos[0].nombre,discos[0].datos,
       {discoCompleto:true,discos});
   }catch(e){ $("estado").textContent="No se pudo lanzar el disco: "+e.message; }
-};
-$("fichero").onchange=async e=>{
-  if(!e.target.files.length) return;
-  try{
-    const ficheros=[];
-    for(const f of e.target.files)
-      ficheros.push(...await descomprimir(f.name,await f.arrayBuffer()));
-    const p=principal(ficheros);
-    if(!p) throw new Error("no trae fichero lanzable (.prg/.d64/.crt/.tap)");
-    ficheroLocal=p; ficherosLocales=ficheros; seleccionada=null;
-    const discos=discosDe(ficheros);
-    $("fNombre").textContent=p.nombre;
-    $("fMeta").textContent="Demo local"+(discos.length>1?
-      " · "+discos.length+" discos (usa «Disco completo»)":"");
-    $("lanzar").disabled=false;
-    $("lanzarDisco").disabled=!discos.length;
-    $("lanzarDisco").classList.toggle("recomendado",discos.length>1);
-    if(discos.length)
-      lanzarEnEmulador(discos[0].nombre,discos[0].datos,
-        {discoCompleto:true,discos});
-    else lanzarEnEmulador(p.nombre,p.datos);
-  }catch(err){ $("estado").textContent="No se pudo abrir: "+err.message; }
 };
 $("btnRapida").onclick=()=>ponerRapida(!window.__ff.activo,true);
 restaurarEstado();
@@ -1255,9 +1218,9 @@ if(ES_TV) setTimeout(()=>{
 },300);
 // Cruceta en TV: en campos de texto/select la flecha abajo quedaba
 // atrapada (cursor) y no se llegaba a la lista (medido en el
-// Android TV). Abajo/arriba mueven el foco entre controles y demos.
+// Chromecast). Abajo/arriba mueven el foco entre controles y demos.
 // Mes en TV: el selector nativo no abre con OK en la WebView del
-// Android TV (medido); izquierda/derecha cambian el mes y OK carga.
+// Chromecast (medido); izquierda/derecha cambian el mes y OK carga.
 if(ES_TV){
   $("mes").addEventListener("keydown",e=>{
     if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
