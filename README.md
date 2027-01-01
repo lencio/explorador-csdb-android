@@ -8,7 +8,7 @@ C64 en pantalla, pantalla completa apaisada, demos multidisco con
 selector de discos y LED verde de actividad de la 1541.
 
 **LencioAsimov**, con la ayuda de **Muse** (asistente personal de
-Meta). Versión del fuente: **0.56**.
+Meta). Versión del fuente: **0.57**.
 
 La versión de escritorio (Windows/macOS/Linux, lanza en VICE o en
 MiSTer) está en
@@ -131,3 +131,10 @@ fuego; con el teclado abierto, la cruceta navega las teclas.
 ficha sin mover el foco, y la captura se prueba en PNG, GIF y
 JPG (CSDb no siempre la tiene en PNG; «Bad Apple 64» la tiene
 en GIF). Verificado en Chromecast con junio de 2014.
+
+
+0.57: en Android TV los controles van en vertical en la franja
+negra izquierda y los botones de disco con el LED en la franja
+negra derecha, demo 4:3 centrada sin que nada la tape; al abrir
+el teclado/mando la demo se encoge al hueco libre. Cruceta entre
+franjas con foco visible.

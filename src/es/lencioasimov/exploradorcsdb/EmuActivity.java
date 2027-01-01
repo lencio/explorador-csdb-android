@@ -95,6 +95,9 @@ public class EmuActivity extends Activity {
     private Thread hiloEmu;
     private TextView diag;
     private LinearLayout filaDiscos;
+    private FrameLayout raizVista;
+    private LinearLayout barraControles;
+    private final List<Button> botonesControl = new ArrayList<>();
     private android.widget.TextView ledDisco;
     private volatile boolean ledEncendido = false;
     private LinearLayout teclado;
@@ -199,6 +202,7 @@ public class EmuActivity extends Activity {
         String titulo = getIntent().getStringExtra("titulo");
 
         FrameLayout raiz = new FrameLayout(this);
+        raizVista = raiz;
         raiz.setBackgroundColor(Color.BLACK);
         superficie = new SurfaceView(this);
         superficie.getHolder().setFixedSize(384, 272);
@@ -216,19 +220,50 @@ public class EmuActivity extends Activity {
         lpSup.gravity = Gravity.CENTER;
         raiz.addView(superficie, lpSup);
 
-        // Barra superior: cerrar, teclado, mando, pantalla completa.
+        // Controles: en TV van en vertical en la franja negra
+        // izquierda (petición del usuario, 2027-01-01), sin tapar la demo; en
+        // el móvil siguen en la barra superior de siempre.
         LinearLayout barra = new LinearLayout(this);
-        barra.setOrientation(LinearLayout.HORIZONTAL);
-        barra.setGravity(Gravity.END);
+        barraControles = barra;
+        barra.setOrientation(esTv ? LinearLayout.VERTICAL
+                : LinearLayout.HORIZONTAL);
+        barra.setGravity(esTv ? Gravity.CENTER : Gravity.END);
         botonTeclado = botonBarra("⌨", v -> alternar(teclado));
         botonTeclado.setId(View.generateViewId());
         barra.addView(botonTeclado);
-        barra.addView(botonBarra("🕹", v -> alternar(mandoVista)));
-        barra.addView(botonBarra("⛶", v -> alternarCompleta()));
-        barra.addView(botonBarra("✕", v -> finish()));
+        botonesControl.add(botonTeclado);
+        Button botonMando = botonBarra("🕹", v -> alternar(mandoVista));
+        botonMando.setId(View.generateViewId());
+        barra.addView(botonMando);
+        botonesControl.add(botonMando);
+        Button botonCompleta = botonBarra("⛶", v -> alternarCompleta());
+        botonCompleta.setId(View.generateViewId());
+        barra.addView(botonCompleta);
+        botonesControl.add(botonCompleta);
+        Button botonCerrar = botonBarra("✕", v -> finish());
+        botonCerrar.setId(View.generateViewId());
+        barra.addView(botonCerrar);
+        botonesControl.add(botonCerrar);
+        if (esTv) {
+            // Cruceta vertical entre controles; a la derecha se
+            // salta a los discos (en pintarBotonesDisco).
+            for (int i = 0; i < botonesControl.size(); i++) {
+                Button b = botonesControl.get(i);
+                b.setLayoutParams(new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+                if (i > 0) b.setNextFocusUpId(
+                        botonesControl.get(i - 1).getId());
+                if (i + 1 < botonesControl.size()) b.setNextFocusDownId(
+                        botonesControl.get(i + 1).getId());
+            }
+        }
         FrameLayout.LayoutParams lpBarra = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT);
+                esTv ? franjaTv(dm.widthPixels, dm.heightPixels)
+                        : FrameLayout.LayoutParams.MATCH_PARENT,
+                esTv ? FrameLayout.LayoutParams.MATCH_PARENT
+                        : FrameLayout.LayoutParams.WRAP_CONTENT);
+        lpBarra.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
         raiz.addView(barra, lpBarra);
 
         // Diagnóstico temporal (fps/huecos) hasta verificar todo.
@@ -253,13 +288,32 @@ public class EmuActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         lpInf.gravity = Gravity.BOTTOM;
+        if (esTv) {
+            // Teclado/mando solo sobre el ancho de la demo, entre
+            // franjas; la demo se encoge al abrirlos (ajustarDemo).
+            int franja = franjaTv(dm.widthPixels, dm.heightPixels);
+            lpInf.leftMargin = franja;
+            lpInf.rightMargin = franja;
+        }
         raiz.addView(inferior, lpInf);
 
-        // Botones de disco (multidisco), actual en verde.
+        // Botones de disco: en TV en vertical en la franja negra
+        // derecha con el LED (petición del usuario, 2027-01-01); en el móvil en
+        // fila encima del teclado, como hasta ahora.
         filaDiscos = new LinearLayout(this);
-        filaDiscos.setOrientation(LinearLayout.HORIZONTAL);
+        filaDiscos.setOrientation(esTv ? LinearLayout.VERTICAL
+                : LinearLayout.HORIZONTAL);
         filaDiscos.setGravity(Gravity.CENTER);
-        inferior.addView(filaDiscos);
+        if (esTv) {
+            FrameLayout.LayoutParams lpDiscos =
+                    new FrameLayout.LayoutParams(
+                            franjaTv(dm.widthPixels, dm.heightPixels),
+                            FrameLayout.LayoutParams.WRAP_CONTENT);
+            lpDiscos.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
+            raiz.addView(filaDiscos, lpDiscos);
+        } else {
+            inferior.addView(filaDiscos);
+        }
         pintarBotonesDisco();
 
         teclado = crearTeclado();
@@ -276,6 +330,7 @@ public class EmuActivity extends Activity {
             // barra, LED y discos quedan como overlay enfocable.
             completa = false;
             alternarCompleta();
+            raiz.post(this::ajustarDemo);
             botonTeclado.post(() -> botonTeclado.requestFocus());
         }
 
@@ -432,7 +487,58 @@ public class EmuActivity extends Activity {
     private void alternar(View v) {
         boolean abrir = v.getVisibility() != View.VISIBLE;
         v.setVisibility(abrir ? View.VISIBLE : View.GONE);
+        if (esTv) v.post(this::ajustarDemo);
         if (esTv && abrir) v.post(() -> enfocarPrimero(v));
+    }
+
+    // Ancho de cada franja negra lateral en TV: lo que sobra a
+    // los lados de la demo 4:3 a pantalla completa.
+    private int franjaTv(int ancho, int alto) {
+        return Math.max(0, (ancho - Math.min(ancho, alto * 4 / 3)) / 2);
+    }
+
+    // Demo centrada entre las franjas, sin que nada la tape: con
+    // teclado/mando abiertos se encoge al hueco que queda encima.
+    private void ajustarDemo() {
+        if (!esTv || raizVista == null || superficie == null) return;
+        int ancho = raizVista.getWidth(), alto = raizVista.getHeight();
+        if (ancho <= 0 || alto <= 0) {
+            raizVista.post(this::ajustarDemo);
+            return;
+        }
+        int franja = franjaTv(ancho, alto);
+        int ocupado = 0;
+        if (teclado != null && teclado.getVisibility() == View.VISIBLE)
+            ocupado += teclado.getHeight();
+        if (mandoVista != null
+                && mandoVista.getVisibility() == View.VISIBLE)
+            ocupado += mandoVista.getHeight();
+        int altoLibre = Math.max(120, alto - ocupado);
+        int anchoCaja = Math.min(ancho - 2 * franja, altoLibre * 4 / 3);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                anchoCaja, anchoCaja * 3 / 4);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        lp.leftMargin = (ancho - anchoCaja) / 2;
+        lp.topMargin = Math.max(0, (altoLibre - anchoCaja * 3 / 4) / 2);
+        superficie.setLayoutParams(lp);
+        // Franjas laterales a su ancho real, por si el tamaño de
+        // ventana al crear no era aún el definitivo.
+        if (barraControles != null) {
+            FrameLayout.LayoutParams lpB = (FrameLayout.LayoutParams)
+                    barraControles.getLayoutParams();
+            if (lpB.width != franja) {
+                lpB.width = franja;
+                barraControles.setLayoutParams(lpB);
+            }
+        }
+        if (filaDiscos != null) {
+            FrameLayout.LayoutParams lpD = (FrameLayout.LayoutParams)
+                    filaDiscos.getLayoutParams();
+            if (lpD.width != franja) {
+                lpD.width = franja;
+                filaDiscos.setLayoutParams(lpD);
+            }
+        }
     }
     private boolean enfocarPrimero(View v) {
         if (v instanceof Button) return v.requestFocus();
@@ -457,7 +563,7 @@ public class EmuActivity extends Activity {
         ledDisco.setTextColor(0xFF1B3A1B);
         ledDisco.setPadding(10, 0, 2, 0);
         ledDisco.setContentDescription("Actividad de disco");
-        filaDiscos.addView(ledDisco);
+        if (!esTv) filaDiscos.addView(ledDisco);
         // Orden numérico en pantalla aunque el arranque rote los
         // discos (antes se veía Disco 2, Disco 3, Disco 1).
         java.util.List<Integer> orden = new java.util.ArrayList<>();
@@ -492,14 +598,45 @@ public class EmuActivity extends Activity {
             });
             b.setTag(indice);
             b.setId(View.generateViewId());
-            // Foco explícito barra<->discos: el espacial no cruzaba
-            // de la barra superior a los discos (medido en TV).
-            if (botonTeclado != null) {
-                botonTeclado.setNextFocusDownId(b.getId());
-                b.setNextFocusUpId(botonTeclado.getId());
-            }
             botonesDisco.add(b);
-            filaDiscos.addView(b);
+            if (esTv) {
+                b.setLayoutParams(new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+                if (oi == 0) {
+                    // LED a la izquierda de Disco 1, dentro de la
+                    // franja derecha.
+                    LinearLayout filaLed = new LinearLayout(this);
+                    filaLed.setOrientation(LinearLayout.HORIZONTAL);
+                    filaLed.setGravity(Gravity.CENTER_VERTICAL);
+                    filaLed.addView(ledDisco);
+                    filaLed.addView(b, new LinearLayout.LayoutParams(
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    filaDiscos.addView(filaLed,
+                            new LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT));
+                } else {
+                    filaDiscos.addView(b);
+                }
+            } else {
+                filaDiscos.addView(b);
+            }
+        }
+        if (esTv && !botonesDisco.isEmpty()) {
+            // Cruceta entre franjas: controles ->(derecha) discos,
+            // discos ->(izquierda) controles, y vertical en cada
+            // columna. Foco siempre visible (focoVisible).
+            for (Button c : botonesControl)
+                c.setNextFocusRightId(botonesDisco.get(0).getId());
+            for (int i = 0; i < botonesDisco.size(); i++) {
+                Button b = botonesDisco.get(i);
+                b.setNextFocusLeftId(botonTeclado.getId());
+                if (i > 0) b.setNextFocusUpId(
+                        botonesDisco.get(i - 1).getId());
+                if (i + 1 < botonesDisco.size()) b.setNextFocusDownId(
+                        botonesDisco.get(i + 1).getId());
+            }
         }
         marcarDiscoActivo();
     }
@@ -863,6 +1000,10 @@ public class EmuActivity extends Activity {
     public void onConfigurationChanged(
             android.content.res.Configuration nueva) {
         super.onConfigurationChanged(nueva);
+        if (esTv) {
+            if (raizVista != null) raizVista.post(this::ajustarDemo);
+            return;
+        }
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         int anchoCaja = Math.min(dm.widthPixels, dm.heightPixels * 4 / 3);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -912,10 +1053,16 @@ public class EmuActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (teclado.getVisibility() == View.VISIBLE)
+        if (teclado.getVisibility() == View.VISIBLE) {
             teclado.setVisibility(View.GONE);
-        else if (mandoVista.getVisibility() == View.VISIBLE)
+            if (esTv) {
+                ajustarDemo();
+                botonTeclado.requestFocus();
+            }
+        } else if (mandoVista.getVisibility() == View.VISIBLE) {
             mandoVista.setVisibility(View.GONE);
+            if (esTv) ajustarDemo();
+        }
         else if (completa && !esTv) alternarCompleta();
         else finish();
     }

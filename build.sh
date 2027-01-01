@@ -43,8 +43,8 @@ mkdir -p build/clases build/dex build/gen
     -A assets \
     --min-sdk-version 26 \
     --target-sdk-version 35 \
-    --version-code 56 \
-    --version-name 0.56 \
+    --version-code 57 \
+    --version-name 0.57 \
     build/recursos.zip
 
 echo "== 2. Código Java (javac) =="
