@@ -127,7 +127,7 @@
   button.tecla.activa{background:var(--acento);border-color:#fff}
   /* Android TV (0.46): foco de mando inconfundible a distancia,
      letra mayor y lista/ficha siempre en dos columnas apaisadas. */
-  html.tv{font-size:10px} /* fuente de la app a la mitad en TV  */
+  html.tv{font-size:10px} /* fuente de la app a la mitad en TV (el usuario) */
   html.tv main{max-width:none;grid-template-columns:1fr 1fr;padding:1rem}
   html.tv #lista{max-height:62vh}
   html.tv #lista li{padding:.8rem .6rem}
@@ -157,7 +157,8 @@
       <select id="tipo" aria-label="Tipo"><option value="">Todos los tipos</option>
         <option>C64 Demo</option><option>C64 One-File Demo</option>
         <option>C64 Basic Demo</option><option>C64 Fake Demo</option></select>
-      <input type="search" id="buscar" placeholder="Buscar nombre o grupo…">
+      <input type="search" id="buscar" placeholder="Buscar demo o grupo en todo CSDb…">
+      <button id="buscarGlobal">🔎 Buscar</button>
     </div>
     <p id="estado">Elige un mes y pulsa «Cargar mes».</p>
     <ul id="lista"></ul>
@@ -208,7 +209,7 @@ const TIPOS=["C64 Demo","C64 One-File Demo","C64 Basic Demo","C64 Fake Demo"];
 // mes que él usó (persistencia intacta).
 (()=>{const h=new Date();
   $("mes").value=h.getFullYear()+"-"+String(h.getMonth()+1).padStart(2,"0");})();
-let demos=[], seleccionada=null;
+let demos=[], seleccionada=null, busquedaGlobal=false;
 function guardarClave(clave,valor){
   try{ if(window.AndroidEstado) AndroidEstado.guardar(clave,valor);
        else localStorage.setItem(clave,valor); }catch(e){}
@@ -249,6 +250,7 @@ async function cargarMes(){
   const mes=$("mes").value; if(!mes) return;
   const [ano,mesNum]=mes.split("-").map(Number);
   const ultimoDia=new Date(ano,mesNum,0).getDate();
+  busquedaGlobal=false;
   $("estado").textContent="Cargando "+mes+" desde CSDb…";
   try{
     for(const count of [1200,3000,6000]){
@@ -284,6 +286,82 @@ function parsearListado(html,mes){
   return out.sort((a,b)=>b.fecha.localeCompare(a.fecha)||a.nombre.localeCompare(b.nombre));
 }
 
+
+/* ---------- Búsqueda global en todo CSDb (0.61) ---------- */
+// el usuario: buscar por nombre de demo y de grupo «en general, no
+// solo en ese mes y año, en toda csdb». La búsqueda avanzada de
+// CSDb lo permite con dos peticiones prudentes (pedirCsdb ya
+// impone >=3 s entre peticiones): una por form[release_name] y
+// otra por form[group_name] con release_group_rel, ambas
+// limitadas a los cuatro tipos demo. Se muestran hasta 100
+// resultados por vía; si hay más, se avisa para afinar el texto.
+const IDS_TIPO={"C64 Demo":1,"C64 One-File Demo":2,
+  "C64 Basic Demo":22,"C64 Fake Demo":24};
+function urlBusquedaGlobal(q,porGrupo){
+  const tipo=$("tipo").value;
+  const ids=tipo?[IDS_TIPO[tipo]]:Object.values(IDS_TIPO);
+  const par=new URLSearchParams();
+  par.set("form[category]","releases");
+  par.set("showprpage","100");
+  par.set("form[release_rday1]","1");
+  par.set("form[release_rmonth1]","1");
+  par.set("form[release_ryear1]","1982");
+  par.set("form[release_rday2]","31");
+  par.set("form[release_rmonth2]","12");
+  par.set("form[release_ryear2]",String(new Date().getFullYear()+1));
+  if(porGrupo){
+    par.set("form[group_name]",q);
+    par.set("form[release_group_rel]","on");
+  }else par.set("form[release_name]",q);
+  for(const id of ids) par.append("rrelease_type[]",String(id));
+  return "https://csdb.dk/search/advancedresult.php?"+par.toString();
+}
+function parsearBusquedaGlobal(html,coincidencia){
+  const total=+(html.match(/Found:\s*(\d+)\s+matches/)?.[1]||0);
+  // Solo el bloque principal de resultados: fuera quedan los
+  // «Top Demos» de la barra lateral, que también enlazan releases.
+  const bloque=html.split(/Showing\s+\d+\s*-\s*\d+/)[1]?.split("<hr>")[0]||"";
+  const out=[];
+  for(const m of bloque.matchAll(/href="\/release\/\?id=(\d+)">([^<]+)<\/a>/g))
+    out.push({id:+m[1],nombre:decodificar(m[2]).trim(),grupo:"",
+      tipo:"",fecha:"",coincidencia});
+  return {total,resultados:out};
+}
+async function buscarGlobal(){
+  const q=$("buscar").value.trim();
+  if(q.length<2){
+    $("estado").textContent="Escribe al menos 2 letras para buscar en todo CSDb.";
+    return;
+  }
+  const boton=$("buscarGlobal"); boton.disabled=true;
+  $("estado").textContent="Buscando «"+q+"» en todo CSDb…";
+  try{
+    const porNombre=parsearBusquedaGlobal(
+      await (await pedirCsdb(urlBusquedaGlobal(q,false))).text(),"demo");
+    const porGrupo=parsearBusquedaGlobal(
+      await (await pedirCsdb(urlBusquedaGlobal(q,true))).text(),"grupo");
+    const vistos=new Map();
+    for(const d of [...porNombre.resultados,...porGrupo.resultados]){
+      const antes=vistos.get(d.id);
+      if(antes&&antes.coincidencia!==d.coincidencia)
+        antes.coincidencia="demo y grupo";
+      else if(!antes) vistos.set(d.id,d);
+    }
+    demos=[...vistos.values()].sort((a,b)=>
+      a.nombre.localeCompare(b.nombre));
+    busquedaGlobal=true; seleccionada=null;
+    const total=porNombre.total+porGrupo.total;
+    $("estado").textContent=demos.length+" demos para «"+q+
+      "» en todo CSDb ("+porNombre.total+" por nombre, "+
+      porGrupo.total+" por grupo)"+
+      (total>demos.length?"; se muestran las primeras 100 por vía, afina el texto.":".");
+    pintarLista(true); guardarEstado();
+    if(ES_TV) document.querySelector("#lista li")?.focus();
+  }catch(e){
+    $("estado").textContent="No se pudo buscar: "+e.message;
+  }finally{ boton.disabled=false; }
+}
+
 /* ---------- Lista y ficha ---------- */
 // Previsualización TV (0.55): captura y datos en la ficha al
 // pasar el foco por una demo, sin pedir la ficha XML a CSDb.
@@ -313,13 +391,15 @@ function pintarLista(preverPrimera=false){
   const ul=$("lista"); ul.innerHTML="";
   let primeraVisible=null;
   for(const d of demos){
-    if(tipo&&d.tipo!==tipo) continue;
-    if(q&&!(d.nombre+" "+d.grupo).toLowerCase().includes(q)) continue;
+    if(!busquedaGlobal&&tipo&&d.tipo!==tipo) continue;
+    if(!busquedaGlobal&&q&&!(d.nombre+" "+d.grupo).toLowerCase().includes(q)) continue;
     if(!primeraVisible) primeraVisible=d;
     const li=document.createElement("li");
     li.innerHTML="<b></b><span></span>";
     li.querySelector("b").textContent=d.nombre;
-    li.querySelector("span").textContent=[d.grupo,d.fecha,d.tipo].filter(Boolean).join(" · ");
+    li.querySelector("span").textContent=[d.grupo,d.fecha,d.tipo,
+      busquedaGlobal&&d.coincidencia?"coincide por "+d.coincidencia:""]
+      .filter(Boolean).join(" · ");
     if(seleccionada&&seleccionada.id===d.id) li.className="sel";
     li.tabIndex=0;
     li.onclick=()=>seleccionar(d);
@@ -339,8 +419,17 @@ function pintarLista(preverPrimera=false){
   // primera visible sin mover el foco del mando.
   if(ES_TV&&preverPrimera&&primeraVisible) previsualizar(primeraVisible);
 }
-$("tipo").onchange=()=>{pintarLista();guardarEstado();};
-$("buscar").oninput=()=>{pintarLista();guardarEstado();};
+$("tipo").onchange=()=>{
+  if(busquedaGlobal&&$("buscar").value.trim().length>=2) buscarGlobal();
+  else {pintarLista();guardarEstado();}
+};
+$("buscar").oninput=()=>{if(!busquedaGlobal)pintarLista();guardarEstado();};
+$("buscarGlobal").onclick=buscarGlobal;
+$("buscar").addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!$("buscar").readOnly){
+    e.preventDefault(); $("buscar").blur(); buscarGlobal();
+  }
+});
 $("cargar").onclick=cargarMes;
 /* Estado de navegación persistente (0.7): al relanzar una demo la
    página se recarga y el selector volvía a diciembre de 1985.
@@ -353,7 +442,7 @@ $("cargar").onclick=cargarMes;
 function guardarEstado(){
   guardarClave("estadoExplorador",JSON.stringify({
     mes:$("mes").value,tipo:$("tipo").value,buscar:$("buscar").value,
-    demos,estado:$("estado").textContent}));
+    demos,estado:$("estado").textContent,busquedaGlobal}));
 }
 function restaurarEstado(){
   try{
@@ -365,6 +454,7 @@ function restaurarEstado(){
     if(e.mes) $("mes").value=e.mes;
     if(e.tipo!=null) $("tipo").value=e.tipo;
     if(e.buscar!=null) $("buscar").value=e.buscar;
+    busquedaGlobal=!!e.busquedaGlobal;
     if(Array.isArray(e.demos)&&e.demos.length){
       demos=e.demos; pintarLista();
       if(e.estado) $("estado").textContent=e.estado;
@@ -385,12 +475,32 @@ async function seleccionar(d){
   $("lanzar").disabled=false; $("lanzarDisco").disabled=false;
   // En TV, tras OK en la lista el foco pasa a «Lanzar»: la flecha
   // derecha desde la lista no cruzaba de columna en la WebView
-  // (medido en el Chromecast), y así el flujo es OK + OK.
+  // (medido en el Android TV), y así el flujo es OK + OK.
   if(ES_TV) $("lanzar").focus();
   $("lanzarDisco").classList.remove("recomendado"); $("notaDisco").textContent="";
   try{ // Ficha XML vía puente nativo: créditos y enlaces internos de descarga.
     const xml=await (await pedirCsdb("https://csdb.dk/webservice/?type=release&id="+d.id)).text();
     const doc=new DOMParser().parseFromString(xml,"text/xml");
+    const rel=doc.querySelector("Release");
+    if(rel){
+      const grupos=[...rel.querySelectorAll("ReleasedBy > Group > Name")]
+        .map(g=>g.textContent.trim()).filter(Boolean);
+      if(grupos.length) d.grupo=grupos.join(", ");
+      const tipoF=rel.querySelector(":scope > Type")?.textContent.trim();
+      if(tipoF) d.tipo=tipoF;
+      const ano=rel.querySelector(":scope > ReleaseYear")?.textContent.trim();
+      const mesF=rel.querySelector(":scope > ReleaseMonth")?.textContent.trim();
+      const dia=rel.querySelector(":scope > ReleaseDay")?.textContent.trim();
+      if(ano&&+ano>0){
+        d.fecha=ano+(mesF&&+mesF>=1&&+mesF<=12
+          ?"-"+String(+mesF).padStart(2,"0")+
+            (dia&&+dia>=1&&+dia<=31?"-"+String(+dia).padStart(2,"0"):"")
+          :"");
+      }
+      $("fMeta").textContent=[d.grupo,d.fecha,d.tipo,"CSDb #"+d.id]
+        .filter(Boolean).join(" · ");
+      guardarEstado();
+    }
     const creditos=[...doc.querySelectorAll("Credit")].map(c=>
       c.querySelector("CreditType")?.textContent+": "+c.querySelector("Handle > Handle")?.textContent)
       .filter(s=>!s.includes("undefined"));
@@ -896,7 +1006,7 @@ function cargarEstadoAlArrancar(estado,discoInicial){
 }
 /* ---------- Estado preguardado (0.33) ----------
    La primera carga con 1541 real va a tiempo real porque el
-   núcleo WASM satura la CPU del procesador del móvil (renderer 117-192% +
+   núcleo WASM satura la CPU del procesador de pruebas (renderer 117-192% +
    app ~60% medidos en el móvil de pruebas): warp/FF/drivers nulos no rompen
    el cap de ~50 fps. Para que los siguientes lanzamientos sean
    instantáneos, al sonar la demo en fase 2 se guarda su estado
@@ -1066,7 +1176,7 @@ function lanzarEnEmulador(nombre,datos,opciones={}){
   // arrancan en segundos en vez de minutos (a cambio, algún cargador
   // exótico de disco puede fallar; en escritorio/MiSTer va el de verdad).
   window.EJS_defaultOptions={
-    // Controles táctiles ocultos por defecto (petición del usuario,
+    // Controles táctiles ocultos por defecto (petición de el usuario,
     // 2026-12-30); se pueden activar en el menú de EmulatorJS.
     "virtual-gamepad":"disabled",
     // Entrada directa de teclado al núcleo (0.6): sin esto, EmulatorJS
@@ -1218,9 +1328,9 @@ if(ES_TV) setTimeout(()=>{
 },300);
 // Cruceta en TV: en campos de texto/select la flecha abajo quedaba
 // atrapada (cursor) y no se llegaba a la lista (medido en el
-// Chromecast). Abajo/arriba mueven el foco entre controles y demos.
+// Android TV). Abajo/arriba mueven el foco entre controles y demos.
 // Mes en TV: el selector nativo no abre con OK en la WebView del
-// Chromecast (medido); izquierda/derecha cambian el mes y OK carga.
+// Android TV (medido); izquierda/derecha cambian el mes y OK carga.
 if(ES_TV){
   $("mes").addEventListener("keydown",e=>{
     if(e.key==="ArrowLeft"||e.key==="ArrowRight"){

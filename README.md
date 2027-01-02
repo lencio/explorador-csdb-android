@@ -130,7 +130,7 @@ fuego; con el teclado abierto, la cruceta navega las teclas.
 0.56: la primera demo al cargar mes muestra su imagen en la
 ficha sin mover el foco, y la captura se prueba en PNG, GIF y
 JPG (CSDb no siempre la tiene en PNG; «Bad Apple 64» la tiene
-en GIF). Verificado en Chromecast con junio de 2014.
+en GIF). Verificado en Android TV con junio de 2014.
 
 
 0.57: en Android TV los controles van en vertical en la franja
@@ -143,7 +143,7 @@ franjas con foco visible.
 0.58: en Android TV se retira el botón de pantalla completa de
 la franja izquierda (la demo ya nace a pantalla completa y no
 hacía nada); quedan teclado, joystick y cerrar. En el móvil el
-botón se queda. Verificado en Chromecast con Vicious Sid y Edge
+botón se queda. Verificado en Android TV con Vicious Sid y Edge
 of Disgrace, foco cruceta entre franjas sin huecos.
 
 0.59: panel joystick pulsable con el mando de TV. Antes, con el
@@ -162,3 +162,13 @@ fijo). La app queda centrada en el catálogo CSDb: por defecto
 el mes actual y, con estado guardado, el último mes usado.
 Verificado en Android TV cargando un mes y lanzando demos de
 2 y 3 discos, con persistencia tras cerrar la app.
+
+0.61: búsqueda global por nombre de demo y de grupo en todo
+CSDb, no solo en el mes cargado. Campo con botón «Buscar»: dos
+peticiones a la búsqueda avanzada de csdb.dk (nombre de release
+y nombre de grupo), limitadas a los cuatro tipos demo, con
+>=3 s entre peticiones y hasta 100 resultados por vía sin
+duplicados. Ficha y lanzamiento igual que desde el mes. En TV
+el teclado del sistema solo se abre con OK sobre el campo.
+Verificado en Android TV buscando un grupo y una demo, abriendo
+la ficha y lanzándola, con persistencia tras cerrar la app.
