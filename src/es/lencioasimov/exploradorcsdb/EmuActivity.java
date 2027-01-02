@@ -97,6 +97,7 @@ public class EmuActivity extends Activity {
     private LinearLayout filaDiscos;
     private FrameLayout raizVista;
     private LinearLayout barraControles;
+    private LinearLayout inferiorVista;
     private final List<Button> botonesControl = new ArrayList<>();
     private android.widget.TextView ledDisco;
     private volatile boolean ledEncendido = false;
@@ -223,7 +224,9 @@ public class EmuActivity extends Activity {
 
         // Controles: en TV van en vertical en la franja negra
         // izquierda (el usuario, 2027-01-01), sin tapar la demo; en
-        // el móvil siguen en la barra superior de siempre.
+        // el móvil en vertical van arriba, en la franja negra
+        // superior, y en apaisado en la izquierda como en TV
+        // (0.62, ver colocarControlesMovil).
         LinearLayout barra = new LinearLayout(this);
         barraControles = barra;
         barra.setOrientation(esTv ? LinearLayout.VERTICAL
@@ -270,7 +273,13 @@ public class EmuActivity extends Activity {
                         : FrameLayout.LayoutParams.MATCH_PARENT,
                 esTv ? FrameLayout.LayoutParams.MATCH_PARENT
                         : FrameLayout.LayoutParams.WRAP_CONTENT);
-        lpBarra.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
+        // Ojo (0.62): CENTER_VERTICAL es solo para la franja TV;
+        // en el móvil dejaba la barra semitransparente en medio
+        // de la demo en vertical (el usuario: «sale en medio de la
+        // demo»). En móvil nace arriba y al girar se recoloca.
+        lpBarra.gravity = esTv
+                ? Gravity.LEFT | Gravity.CENTER_VERTICAL
+                : Gravity.TOP;
         raiz.addView(barra, lpBarra);
 
         // Diagnóstico temporal (fps/huecos) hasta verificar todo.
@@ -290,6 +299,7 @@ public class EmuActivity extends Activity {
         // por separado y el teclado tapaba el selector de discos
         // (el usuario, 2026-12-31: «no aparece el selector de discos»).
         LinearLayout inferior = new LinearLayout(this);
+        inferiorVista = inferior;
         inferior.setOrientation(LinearLayout.VERTICAL);
         FrameLayout.LayoutParams lpInf = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -504,6 +514,90 @@ public class EmuActivity extends Activity {
         return Math.max(0, (ancho - Math.min(ancho, alto * 4 / 3)) / 2);
     }
 
+    // Controles del móvil fuera de la demo (0.62): en vertical
+    // la barra va arriba, en la franja negra superior que deja
+    // la demo 4:3 centrada; en apaisado (pantalla completa) va
+    // en vertical en la franja negra izquierda y los discos
+    // con el LED en la derecha, mismo criterio que en TV.
+    // Antes la barra heredaba CENTER_VERTICAL de la franja TV
+    // y salía semitransparente en medio de la demo en vertical
+    // (el usuario, 2027-01-02: «sale en medio de la demo»).
+    private void colocarControlesMovil(int ancho, int alto) {
+        if (esTv || barraControles == null || ancho <= 0 || alto <= 0)
+            return;
+        boolean apaisado = ancho > alto;
+        int franja = franjaTv(ancho, alto);
+        barraControles.setOrientation(apaisado
+                ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        barraControles.setGravity(apaisado
+                ? Gravity.CENTER : Gravity.END);
+        FrameLayout.LayoutParams lpB = new FrameLayout.LayoutParams(
+                apaisado ? franja
+                        : FrameLayout.LayoutParams.MATCH_PARENT,
+                apaisado ? FrameLayout.LayoutParams.MATCH_PARENT
+                        : FrameLayout.LayoutParams.WRAP_CONTENT);
+        lpB.gravity = apaisado
+                ? Gravity.LEFT | Gravity.CENTER_VERTICAL
+                : Gravity.TOP;
+        barraControles.setLayoutParams(lpB);
+        if (filaDiscos == null || inferiorVista == null
+                || raizVista == null) return;
+        if (apaisado && filaDiscos.getParent() != raizVista) {
+            // Discos+LED a la franja derecha, en vertical.
+            inferiorVista.removeView(filaDiscos);
+            filaDiscos.setOrientation(LinearLayout.VERTICAL);
+            FrameLayout.LayoutParams lpD =
+                    new FrameLayout.LayoutParams(franja,
+                            FrameLayout.LayoutParams.WRAP_CONTENT);
+            lpD.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
+            raizVista.addView(filaDiscos, lpD);
+        } else if (!apaisado
+                && filaDiscos.getParent() != inferiorVista) {
+            // De vuelta a la fila inferior, encima del teclado.
+            // Parámetros explícitos: si no, la fila hereda el
+            // ancho de franja del apaisado y los botones de
+            // disco se rompen en vertical (medido en el móvil).
+            raizVista.removeView(filaDiscos);
+            filaDiscos.setOrientation(LinearLayout.HORIZONTAL);
+            inferiorVista.addView(filaDiscos, 0,
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
+        } else if (apaisado) {
+            FrameLayout.LayoutParams lpD = (FrameLayout.LayoutParams)
+                    filaDiscos.getLayoutParams();
+            if (lpD.width != franja) {
+                lpD.width = franja;
+                filaDiscos.setLayoutParams(lpD);
+            }
+        }
+        // Botones de disco uniformes en ambas orientaciones
+        // (0.62): mismo alto siempre; en vertical reparten el
+        // ancho a partes iguales (peso 1, LED a la izquierda
+        // de Disco 1) y en apaisado ocupan la franja derecha.
+        float densidad = getResources().getDisplayMetrics().density;
+        int altoBoton = (int) (68 * densidad);
+        for (Button b : botonesDisco) {
+            b.setLayoutParams(apaisado
+                    ? new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            altoBoton)
+                    : new LinearLayout.LayoutParams(0, altoBoton, 1f));
+        }
+        if (ledDisco != null) {
+            LinearLayout.LayoutParams lpLed = apaisado
+                    ? new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT)
+                    : new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.MATCH_PARENT);
+            lpLed.gravity = apaisado ? Gravity.CENTER_HORIZONTAL
+                    : Gravity.CENTER_VERTICAL;
+            ledDisco.setLayoutParams(lpLed);
+        }
+    }
+
     // Demo centrada entre las franjas, sin que nada la tape: con
     // teclado/mando abiertos se encoge al hueco que queda encima.
     private void ajustarDemo() {
@@ -584,20 +678,19 @@ public class EmuActivity extends Activity {
             final int i = orden.get(oi);
             final int indice = i;
             Button b = new Button(this);
-            // En TV todos los discos iguales (el usuario, 2027-01-01):
-            // icono de disco encima y nombre debajo, centrado.
-            // Antes Disco 1, más estrecho por el LED, partía el
-            // texto en dos líneas y los demás iban en una,
-            // desalineados. En el móvil sigue en una línea.
-            b.setText(esTv
-                    ? "💾\n" + nombresDiscos[i].split(" · ")[0]
-                            .toUpperCase()
-                    : "💾 " + nombresDiscos[i].split(" · ")[0]);
-            b.setTextSize(esTv ? 16 : 12);
-            if (esTv) {
-                b.setGravity(Gravity.CENTER);
-                b.setPadding(4, 8, 4, 8);
-            }
+            // Todos los discos iguales, en TV (el usuario, 2027-01-01)
+            // y también en móvil (0.62, el usuario con foto: «DISCO 1
+            // en horizontal y DISCO 2 estrecho con texto partido,
+            // desalineados»): icono de disco encima y nombre
+            // debajo sin partir, centrado, mismo tamaño para
+            // todos (ver aplicarTamanoBotonesDiscoMovil).
+            b.setText("💾\n" + nombresDiscos[i].split(" · ")[0]
+                    .toUpperCase());
+            b.setTextSize(esTv ? 16 : 14);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(4, 8, 4, 8);
+            b.setMaxLines(2);
+            b.setEllipsize(null);
             focoVisible(b);
             b.setOnClickListener(v -> {
                 // Cambio en caliente y warp breve para la carga de
@@ -649,8 +742,25 @@ public class EmuActivity extends Activity {
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT));
             } else {
-                filaDiscos.addView(b);
+                // Móvil en vertical: fila con peso 1 para cada
+                // disco, todos del mismo ancho y alto; el LED
+                // queda a la izquierda de Disco 1. Al girar a
+                // apaisado se reajustan en colocarControlesMovil.
+                float densidad = getResources().getDisplayMetrics()
+                        .density;
+                filaDiscos.addView(b, new LinearLayout.LayoutParams(
+                        0, (int) (68 * densidad), 1f));
             }
+        }
+        if (!esTv && ledDisco != null) {
+            // LED centrado en vertical junto a Disco 1.
+            LinearLayout.LayoutParams lpLed =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.MATCH_PARENT);
+            lpLed.gravity = Gravity.CENTER_VERTICAL;
+            ledDisco.setGravity(Gravity.CENTER);
+            ledDisco.setLayoutParams(lpLed);
         }
         if (esTv && !botonesDisco.isEmpty()) {
             // Cruceta entre franjas: controles ->(derecha) discos,
@@ -1039,6 +1149,13 @@ public class EmuActivity extends Activity {
                 anchoCaja, anchoCaja * 3 / 4);
         lp.gravity = Gravity.CENTER;
         superficie.setLayoutParams(lp);
+        // Controles y discos a su franja según la orientación
+        // (0.62); se repite con el tamaño real de la raíz por si
+        // las métricas al girar aún no eran las definitivas.
+        colocarControlesMovil(dm.widthPixels, dm.heightPixels);
+        if (raizVista != null) raizVista.post(() ->
+                colocarControlesMovil(raizVista.getWidth(),
+                        raizVista.getHeight()));
     }
 
     // Mando de Android TV (0.46): con teclado/mando en pantalla la

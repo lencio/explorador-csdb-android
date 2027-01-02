@@ -8,7 +8,7 @@ C64 en pantalla, pantalla completa apaisada, demos multidisco con
 selector de discos y LED verde de actividad de la 1541.
 
 **LencioAsimov**, con la ayuda de **Muse** (asistente personal de
-Meta). Versión del fuente: **0.58**.
+Meta). Versión del fuente: **0.62**.
 
 La versión de escritorio (Windows/macOS/Linux, lanza en VICE o en
 MiSTer) está en
@@ -172,3 +172,17 @@ duplicados. Ficha y lanzamiento igual que desde el mes. En TV
 el teclado del sistema solo se abre con OK sobre el campo.
 Verificado en Android TV buscando un grupo y una demo, abriendo
 la ficha y lanzándola, con persistencia tras cerrar la app.
+Verificado también en el móvil tocando: búsqueda por grupo
+(49 demos) y por nombre de demo (2 demos), ficha completa y
+lanzamiento multidisco, con persistencia tras cerrar la app.
+
+0.62: controles fuera de la demo también en móvil. La barra
+(teclado, joystick, pantalla completa, cerrar) salía
+semitransparente en medio de la demo en vertical; ahora va
+arriba en la franja negra superior y, en apaisado, en vertical
+en la franja negra izquierda con los discos y el LED en la
+derecha, mismo criterio que en TV. Botones de disco unificados
+también en móvil: mismo tamaño y alineación, icono encima y
+nombre debajo sin partir, LED a la izquierda de Disco 1.
+Verificado en el móvil con demos de 2 y 3 discos en vertical
+y apaisado, y al volver a vertical.
