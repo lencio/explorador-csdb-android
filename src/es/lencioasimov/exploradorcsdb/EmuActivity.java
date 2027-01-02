@@ -206,6 +206,45 @@ public class EmuActivity extends Activity {
         FrameLayout raiz = new FrameLayout(this);
         raizVista = raiz;
         raiz.setBackgroundColor(Color.BLACK);
+        // Insets del sistema (0.63): con targetSdk 35, Android 15+
+        // dibuja la app de borde a borde aunque no estemos en
+        // pantalla completa, y la barra de controles quedaba bajo
+        // la barra de estado (solo asomaba el joystick) y los
+        // discos bajo la de navegación en algunos teléfonos
+        // (captura de el usuario, 2027-01-02). La raíz se rellena con
+        // los insets de barras y recorte de cámara: todo el
+        // contenido (controles, demo y discos) queda en la zona
+        // segura. En pantalla completa las barras se ocultan y
+        // sus insets pasan a cero solos; el recorte se sigue
+        // respetando. En TV no se toca nada.
+        if (!esTv) {
+            raiz.setOnApplyWindowInsetsListener((v, insets) -> {
+                int izq, arr, der, aba;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets barras = insets.getInsets(
+                            WindowInsets.Type.systemBars());
+                    android.graphics.Insets recorte = insets.getInsets(
+                            WindowInsets.Type.displayCutout());
+                    izq = Math.max(barras.left, recorte.left);
+                    arr = Math.max(barras.top, recorte.top);
+                    der = Math.max(barras.right, recorte.right);
+                    aba = Math.max(barras.bottom, recorte.bottom);
+                } else {
+                    izq = insets.getSystemWindowInsetLeft();
+                    arr = insets.getSystemWindowInsetTop();
+                    der = insets.getSystemWindowInsetRight();
+                    aba = insets.getSystemWindowInsetBottom();
+                }
+                v.setPadding(izq, arr, der, aba);
+                // Recolocar con el tamaño útil ya sin barras.
+                v.post(() -> colocarControlesMovil(
+                        v.getWidth() - v.getPaddingLeft()
+                                - v.getPaddingRight(),
+                        v.getHeight() - v.getPaddingTop()
+                                - v.getPaddingBottom()));
+                return insets;
+            });
+        }
         superficie = new SurfaceView(this);
         superficie.getHolder().setFixedSize(384, 272);
         // RGB565 de punta a punta: es el formato que entrega el
@@ -483,6 +522,20 @@ public class EmuActivity extends Activity {
         b.setText(texto);
         b.setTextSize(esTv ? 20 : 16);
         b.setAlpha(0.9f);
+        if (!esTv) {
+            // Tamaño fijo en móvil (0.63): sin esto, el mínimo
+            // por defecto del Button varía con el teléfono y la
+            // escala de fuente, y la barra podía no caber entera
+            // en la franja superior.
+            float densidad = getResources().getDisplayMetrics().density;
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setMinHeight(0);
+            b.setMinimumHeight(0);
+            b.setPadding(0, 0, 0, 0);
+            b.setLayoutParams(new LinearLayout.LayoutParams(
+                    (int) (56 * densidad), (int) (48 * densidad)));
+        }
         focoVisible(b);
         b.setOnClickListener(accion);
         return b;
@@ -527,6 +580,20 @@ public class EmuActivity extends Activity {
             return;
         boolean apaisado = ancho > alto;
         int franja = franjaTv(ancho, alto);
+        // Demo 4:3 dentro de la zona útil (ya sin barras de
+        // estado/navegación ni recorte, ver insets en onCreate):
+        // en apaisado deja las franjas laterales libres para
+        // controles y discos; en vertical, arriba y abajo.
+        if (superficie != null) {
+            int anchoCaja = apaisado
+                    ? Math.min(ancho - 2 * franja, alto * 4 / 3)
+                    : Math.min(ancho, alto * 4 / 3);
+            FrameLayout.LayoutParams lpS =
+                    new FrameLayout.LayoutParams(
+                            anchoCaja, anchoCaja * 3 / 4);
+            lpS.gravity = Gravity.CENTER;
+            superficie.setLayoutParams(lpS);
+        }
         barraControles.setOrientation(apaisado
                 ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         barraControles.setGravity(apaisado
@@ -540,6 +607,19 @@ public class EmuActivity extends Activity {
                 ? Gravity.LEFT | Gravity.CENTER_VERTICAL
                 : Gravity.TOP;
         barraControles.setLayoutParams(lpB);
+        // Botones de control a su tamaño, sin pasar de la franja
+        // en apaisado en teléfonos casi 4:3.
+        float densidadBarra = getResources().getDisplayMetrics().density;
+        for (Button b : botonesControl) {
+            LinearLayout.LayoutParams lpControl =
+                    new LinearLayout.LayoutParams(
+                            apaisado ? Math.min(franja,
+                                    (int) (56 * densidadBarra))
+                                    : (int) (56 * densidadBarra),
+                            (int) (48 * densidadBarra));
+            lpControl.gravity = Gravity.CENTER;
+            b.setLayoutParams(lpControl);
+        }
         if (filaDiscos == null || inferiorVista == null
                 || raizVista == null) return;
         if (apaisado && filaDiscos.getParent() != raizVista) {
@@ -571,18 +651,28 @@ public class EmuActivity extends Activity {
                 filaDiscos.setLayoutParams(lpD);
             }
         }
-        // Botones de disco uniformes en ambas orientaciones
-        // (0.62): mismo alto siempre; en vertical reparten el
-        // ancho a partes iguales (peso 1, LED a la izquierda
-        // de Disco 1) y en apaisado ocupan la franja derecha.
+        // Botones de disco uniformes y de tamaño normal en ambas
+        // orientaciones (0.62/0.63): mismo alto siempre y ancho
+        // acotado a 120dp. Antes en vertical repartían el ancho
+        // con peso 1 y un solo disco ocupaba todo el ancho como
+        // un botón gigante verde (captura de el usuario, 2027-01-02);
+        // en apaisado ocupaban toda la franja, igual de grandes
+        // en teléfonos anchos. Ahora el grupo va centrado, con
+        // el LED a la izquierda de Disco 1 en vertical.
         float densidad = getResources().getDisplayMetrics().density;
         int altoBoton = (int) (68 * densidad);
+        int anchoMax = (int) (120 * densidad);
+        int numDiscos = Math.max(1, botonesDisco.size());
+        int anchoBoton = apaisado
+                ? Math.min(anchoMax, Math.max(0, franja - (int) (8 * densidad)))
+                : Math.min(anchoMax, Math.max(0,
+                        (ancho - (int) (44 * densidad)) / numDiscos));
+        filaDiscos.setGravity(Gravity.CENTER);
         for (Button b : botonesDisco) {
-            b.setLayoutParams(apaisado
-                    ? new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            altoBoton)
-                    : new LinearLayout.LayoutParams(0, altoBoton, 1f));
+            LinearLayout.LayoutParams lpBoton =
+                    new LinearLayout.LayoutParams(anchoBoton, altoBoton);
+            lpBoton.gravity = Gravity.CENTER;
+            b.setLayoutParams(lpBoton);
         }
         if (ledDisco != null) {
             LinearLayout.LayoutParams lpLed = apaisado
@@ -590,10 +680,9 @@ public class EmuActivity extends Activity {
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT)
                     : new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                            LinearLayout.LayoutParams.MATCH_PARENT);
-            lpLed.gravity = apaisado ? Gravity.CENTER_HORIZONTAL
-                    : Gravity.CENTER_VERTICAL;
+                            (int) (36 * densidad), altoBoton);
+            lpLed.gravity = Gravity.CENTER;
+            ledDisco.setGravity(Gravity.CENTER);
             ledDisco.setLayoutParams(lpLed);
         }
     }
@@ -742,14 +831,22 @@ public class EmuActivity extends Activity {
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT));
             } else {
-                // Móvil en vertical: fila con peso 1 para cada
-                // disco, todos del mismo ancho y alto; el LED
-                // queda a la izquierda de Disco 1. Al girar a
-                // apaisado se reajustan en colocarControlesMovil.
-                float densidad = getResources().getDisplayMetrics()
-                        .density;
-                filaDiscos.addView(b, new LinearLayout.LayoutParams(
-                        0, (int) (68 * densidad), 1f));
+                // Móvil en vertical: todos del mismo ancho acotado
+                // (máx. 120dp, 0.63: con peso 1 un solo disco
+                // ocupaba todo el ancho) y alto; el LED queda a
+                // la izquierda de Disco 1 y el grupo centrado. Al
+                // girar se reajustan en colocarControlesMovil.
+                android.util.DisplayMetrics dm =
+                        getResources().getDisplayMetrics();
+                int anchoBoton = Math.min((int) (120 * dm.density),
+                        Math.max(0, (dm.widthPixels
+                                - (int) (44 * dm.density))
+                                / Math.max(1, nombresDiscos.length)));
+                LinearLayout.LayoutParams lpBoton =
+                        new LinearLayout.LayoutParams(anchoBoton,
+                                (int) (68 * dm.density));
+                lpBoton.gravity = Gravity.CENTER;
+                filaDiscos.addView(b, lpBoton);
             }
         }
         if (!esTv && ledDisco != null) {
@@ -1133,6 +1230,9 @@ public class EmuActivity extends Activity {
             decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
             diag.setVisibility(View.GONE);
         }
+        // Al entrar/salir de pantalla completa cambian los
+        // insets: que la raíz se recolque en la zona segura.
+        if (!esTv && raizVista != null) raizVista.requestApplyInsets();
     }
 
     @Override
@@ -1143,19 +1243,19 @@ public class EmuActivity extends Activity {
             if (raizVista != null) raizVista.post(this::ajustarDemo);
             return;
         }
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        int anchoCaja = Math.min(dm.widthPixels, dm.heightPixels * 4 / 3);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                anchoCaja, anchoCaja * 3 / 4);
-        lp.gravity = Gravity.CENTER;
-        superficie.setLayoutParams(lp);
-        // Controles y discos a su franja según la orientación
-        // (0.62); se repite con el tamaño real de la raíz por si
-        // las métricas al girar aún no eran las definitivas.
-        colocarControlesMovil(dm.widthPixels, dm.heightPixels);
-        if (raizVista != null) raizVista.post(() ->
-                colocarControlesMovil(raizVista.getWidth(),
-                        raizVista.getHeight()));
+        // Controles, demo y discos a su franja según la
+        // orientación (0.62), con el tamaño útil de la raíz ya
+        // sin barras ni recorte (insets, 0.63). Se pide de nuevo
+        // la aplicación de insets por si al girar cambian, y se
+        // repite al asentarse el tamaño real de la raíz.
+        if (raizVista != null) {
+            raizVista.requestApplyInsets();
+            raizVista.post(() -> colocarControlesMovil(
+                    raizVista.getWidth() - raizVista.getPaddingLeft()
+                            - raizVista.getPaddingRight(),
+                    raizVista.getHeight() - raizVista.getPaddingTop()
+                            - raizVista.getPaddingBottom()));
+        }
     }
 
     // Mando de Android TV (0.46): con teclado/mando en pantalla la

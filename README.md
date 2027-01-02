@@ -8,7 +8,7 @@ C64 en pantalla, pantalla completa apaisada, demos multidisco con
 selector de discos y LED verde de actividad de la 1541.
 
 **LencioAsimov**, con la ayuda de **Muse** (asistente personal de
-Meta). Versión del fuente: **0.62**.
+Meta). Versión del fuente: **0.63**.
 
 La versión de escritorio (Windows/macOS/Linux, lanza en VICE o en
 MiSTer) está en
@@ -189,3 +189,11 @@ también en móvil: mismo tamaño y alineación, icono encima y
 nombre debajo sin partir, LED a la izquierda de Disco 1.
 Verificado en el móvil con demos de 2 y 3 discos en vertical
 y apaisado, y al volver a vertical.
+
+0.63: insets en móvil sin pantalla completa. Con targetSdk 35,
+Android 15+ dibuja de borde a borde y la barra de controles
+quedaba bajo la barra de estado y los discos bajo la de
+navegación en algunos teléfonos; la raíz aplica ahora los
+insets de barras y recorte de cámara y todo queda en la zona
+segura. Botones de disco con ancho acotado y grupo centrado:
+un solo disco ya no ocupa todo el ancho.

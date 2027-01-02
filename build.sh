@@ -43,8 +43,8 @@ mkdir -p build/clases build/dex build/gen
     -A assets \
     --min-sdk-version 26 \
     --target-sdk-version 35 \
-    --version-code 62 \
-    --version-name 0.62 \
+    --version-code 63 \
+    --version-name 0.63 \
     build/recursos.zip
 
 echo "== 2. Código Java (javac) =="
@@ -68,7 +68,7 @@ echo "== 3b. Núcleo nativo arm64 (0.37) =="
 # README: GPL/ROMs, APK solo sideload). Van en lib/arm64-v8a/.
 NDK="${ANDROID_NDK_HOME:-$HOME/workspace/tools/android/android-ndk-r27c}"
 CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
-# Ojo: el móvil de pruebas lleva Android de 32 bits (armeabi-v7a,
+# Ojo: algunos móviles llevan Android de 32 bits (armeabi-v7a,
 # medido 2026-12-31: abilist sin arm64), así que van ambas ABIs.
 mkdir -p build/lib/arm64-v8a build/lib/armeabi-v7a
 "$CLANG" -O2 -shared -fPIC -Wall -o build/lib/arm64-v8a/libfrontend.so \
