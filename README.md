@@ -34,8 +34,9 @@ de disco en caliente y LED de actividad de disco siguiendo la
 interfaz LED de libretro. El botón principal lanza en disco
 completo con 1541 real si la demo trae disco(s), generando la
 lista `.m3u` sola; la vía rápida solo queda para demos sin disco.
-También se puede abrir una demo local del móvil
-(`.prg/.d64/.crt/.tap` y `.zip/.gz/.tar.gz/.tgz`).
+La app es solo catálogo CSDb: no abre archivos locales. Además
+del catálogo por mes, el buscador busca por nombre de demo y de
+grupo en todo CSDb.
 
 Permisos: **solo INTERNET**. Sin cuentas, sin rastreo, sin
 anuncios. Android 8.0 (API 26) o superior.
@@ -93,7 +94,9 @@ El icono usa el logo de CSDb, de csdb.dk.
   frame largos, audio sin huecos en régimen, teclado verificado
   tecleando en BASIC. En otros aparatos no está probado.
 - `.rar/.7z/.bz2/.xz` no se descomprimen.
-- La búsqueda es dentro del mes cargado.
+- La búsqueda global muestra hasta 100 resultados por vía
+  (nombre de demo y nombre de grupo); si CSDb encuentra más,
+  hay que afinar el texto.
 - iOS no cubierto.
 
 ## Estructura
